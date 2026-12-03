@@ -10,6 +10,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
 import { separarUnidadesCaja } from '@/lib/nombre-producto-publico';
+import { costoUnitarioPorPresentacion, precioVentaDesdeMargen } from '@/lib/precios-compra';
 import {
   porcentajeVariacionCosto,
   UMBRAL_ALERTA_VARIACION_COSTO,
@@ -269,25 +270,9 @@ function costoUnitarioCompra(item: ItemCompra) {
 }
 
 function costoUnitarioEfectivo(item: ItemCompra) {
-  const cantidad = cantidadInventario(item);
-
-  if (cantidad <= 0) return 0;
-
-  return entero(totalFinalItem(item) / cantidad);
-}
-
-function precioVentaDesdeMargen(
-  costo: number,
-  margen: number,
-  tipoMargen: 'markup' | 'margen_comercial',
-  redondeo = 1
-) {
-  const precio =
-    tipoMargen === 'margen_comercial' && margen < 100
-      ? costo / (1 - margen / 100)
-      : costo * (1 + margen / 100);
-
-  return redondeo > 0 ? Math.ceil(precio / redondeo) * redondeo : precio;
+  return costoUnitarioPorPresentacion(
+    totalFinalItem(item), numero(item.cantidad), unidadesPorCompra(item)
+  );
 }
 
 function desgloseIva(valor: number, iva: number, ivaIncluido: boolean) {
@@ -925,22 +910,25 @@ export default function AdminComprasPage() {
     return Math.max(1, numero(familia?.redondeo_precio) || 10);
   }
 
+  function conPrecioRecalculado(
+    item: ItemCompra,
+    incluido = precioIvaIncluido,
+    redondeo = redondeoVentaItem(item)
+  ): ItemCompra {
+    const costo = costoUnitarioEfectivo(item);
+    if (costo <= 0) return { ...item, precio_venta: '' };
+    const costoVenta = desgloseIva(costo, ivaPorcentaje, incluido).total;
+    return {
+      ...item,
+      precio_venta: String(precioVentaDesdeMargen(
+        costoVenta, numero(item.margen_porcentaje), item.tipo_margen, redondeo
+      ) || ''),
+    };
+  }
+
   function recalcularPreciosPorIva(incluido: boolean) {
     setItems((actuales) =>
-      actuales.map((item) => ({
-        ...item,
-        precio_venta: item.costo_unitario
-          ? String(
-              precioVentaDesdeMargen(
-                desgloseIva(numero(item.costo_unitario), ivaPorcentaje, incluido)
-                  .total,
-                numero(item.margen_porcentaje),
-                item.tipo_margen,
-                redondeoVentaItem(item)
-              ) || ''
-            )
-          : item.precio_venta,
-      }))
+      actuales.map((item) => conPrecioRecalculado(item, incluido))
     );
   }
 
@@ -1310,14 +1298,14 @@ export default function AdminComprasPage() {
     setItems((actuales) =>
       actuales.map((item, indice) =>
         indice === index
-          ? {
+          ? conPrecioRecalculado({
               ...item,
               familia_id_nueva: familiaId,
               margen_porcentaje: familia
                 ? String(numero(familia.margen_porcentaje) || '')
                 : '',
               tipo_margen: familia?.tipo_margen || 'markup',
-            }
+            }, precioIvaIncluido, redondeoVentaProducto(undefined, familiaId))
           : item
       )
     );
@@ -1344,6 +1332,18 @@ export default function AdminComprasPage() {
       setProductos((actuales) => actuales.map((actual) =>
         actual.id === producto.id ? { ...actual, familia_id: data.familia_id } : actual
       ));
+      if (producto.usar_configuracion_familia !== false) {
+        const familia = familias.find((actual) => actual.id === familiaId);
+        setItems((actuales) => actuales.map((item) =>
+          String(item.producto_id) === String(producto.id)
+            ? conPrecioRecalculado({
+                ...item,
+                margen_porcentaje: String(numero(familia?.margen_porcentaje) || ''),
+                tipo_margen: familia?.tipo_margen || 'markup',
+              }, precioIvaIncluido, redondeoVentaProducto(undefined, familiaId))
+            : item
+        ));
+      }
       if (productoEditandoId === producto.id) {
         setProductoEditando((actual) => ({ ...actual, familia_id: familiaId }));
       }
@@ -1359,6 +1359,21 @@ export default function AdminComprasPage() {
 
   function eliminarItem(index: number) {
     setItems(items.filter((_, i) => i !== index));
+  }
+
+  function aplicarMargenPrimeroATodos() {
+    setItems((actuales) => {
+      const margen = actuales[0]?.margen_porcentaje?.trim();
+      if (!margen) return actuales;
+
+      return actuales.map((item, index) => {
+        if (index === 0) return item;
+        const actualizado = { ...item, margen_porcentaje: margen };
+        return costoUnitarioEfectivo(actualizado) > 0
+          ? conPrecioRecalculado(actualizado)
+          : actualizado;
+      });
+    });
   }
 
   function configuracionMargenProducto(producto: Producto | undefined) {
@@ -1417,42 +1432,27 @@ export default function AdminComprasPage() {
           const cantidad = numero(valor);
           const costoUnitario = numero(item.costo_unitario);
 
-          return {
+          return conPrecioRecalculado({
             ...item,
             cantidad: valor,
             costo_total:
               cantidad > 0 && costoUnitario > 0
                 ? String(cantidad * costoUnitario)
                 : item.costo_total,
-          };
+          });
         }
 
         if (campo === 'costo_unitario') {
           const cantidad = numero(item.cantidad);
           const costoUnitario = numero(valor);
-          const itemActualizado = { ...item, costo_unitario: valor };
-          const costoVenta = desgloseIva(
-            costoUnitarioEfectivo(itemActualizado),
-            ivaPorcentaje,
-            precioIvaIncluido
-          ).total;
-
-          return {
+          return conPrecioRecalculado({
             ...item,
             costo_unitario: valor,
             costo_total:
               cantidad > 0 && costoUnitario > 0
                 ? String(cantidad * costoUnitario)
-                : item.costo_total,
-            precio_venta: String(
-              precioVentaDesdeMargen(
-                costoVenta,
-                numero(item.margen_porcentaje),
-                item.tipo_margen,
-                redondeoVentaItem(item)
-              ) || ''
-            ),
-          };
+                : '',
+          });
         }
 
         if (campo === 'margen_porcentaje') {
@@ -1478,14 +1478,18 @@ export default function AdminComprasPage() {
           const cantidad = numero(item.cantidad);
           const totalLinea = numero(valor);
 
-          return {
+          return conPrecioRecalculado({
             ...item,
             costo_total: valor,
             costo_unitario:
               cantidad > 0 && totalLinea > 0
                 ? String(entero(totalLinea / cantidad))
                 : item.costo_unitario,
-          };
+          });
+        }
+
+        if (campo === 'unidad_compra' || campo === 'undxcaja') {
+          return conPrecioRecalculado({ ...item, [campo]: valor });
         }
 
         return {
@@ -3998,8 +4002,10 @@ export default function AdminComprasPage() {
                         </select>
                         <span className="text-[10px] font-semibold text-maruxa-cafe/55">
                           {item.unidad_compra === 'caja' && unidadesCajaVista > 1
-                            ? `${cantidadInventario(item).toLocaleString('es-CL')} un.`
-                            : 'Factura.'}
+                            ? `${cantidadInventario(item).toLocaleString('es-CL')} un. · ${dinero(costoUnitarioEfectivo(item))} ${precioIvaIncluido ? 'bruto' : 'neto'}/un.`
+                            : unidadesCajaVista > 1
+                              ? 'Se factura por unidad; no multiplica la cantidad.'
+                              : 'Cantidad facturada.'}
                         </span>
                       </label>
 
@@ -4058,7 +4064,8 @@ export default function AdminComprasPage() {
                         </div>
                       </div>
 
-                      <label className={mostrarDetalle ? 'grid min-w-0 gap-1' : 'hidden'}>
+                      <div className={mostrarDetalle ? 'grid min-w-0 content-start gap-1' : 'hidden'}>
+                        <label className="grid min-w-0 gap-1">
                         <span className="flex min-h-4 items-end text-[10px] font-black uppercase leading-tight tracking-wide text-maruxa-cafe/60">
                           Margen
                         </span>
@@ -4082,7 +4089,19 @@ export default function AdminComprasPage() {
                           placeholder="0%"
                           className="w-full min-w-0 rounded-lg border px-2 py-1 text-right text-xs font-bold"
                         />
-                      </label>
+                        </label>
+                        {index === 0 && items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={aplicarMargenPrimeroATodos}
+                            disabled={!item.margen_porcentaje.trim() || guardando}
+                            title="Copia el porcentaje a las demás líneas y recalcula los precios usando el tipo de margen de cada producto."
+                            className="text-left text-[10px] font-bold leading-tight text-maruxa-rojo underline disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Aplicar a todos
+                          </button>
+                        )}
+                      </div>
 
                       <label className={mostrarDetalle ? 'grid min-w-0 gap-1' : 'hidden'}>
                         <span className="flex min-h-4 items-end text-[10px] font-black uppercase leading-tight tracking-wide text-maruxa-cafe/60">
