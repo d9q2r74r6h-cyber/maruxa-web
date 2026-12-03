@@ -3287,11 +3287,17 @@ export default function AdminPlanillasPage() {
       const columna = contenedor?.querySelector<HTMLElement>(
         `[data-dia-columna="${primerDiaVisible}"]`
       );
-      if (!contenedor || !columna) return;
+      const primeraColumna = contenedor?.querySelector<HTMLElement>(
+        '[data-dia-columna="1"]'
+      );
+      if (!contenedor || !columna || !primeraColumna) return;
 
-      const anchoColumnasFijas = 118 + 190;
       contenedor.scrollTo({
-        left: Math.max(0, columna.offsetLeft - anchoColumnasFijas),
+        left: Math.max(
+          0,
+          columna.getBoundingClientRect().left -
+            primeraColumna.getBoundingClientRect().left
+        ),
         behavior: 'smooth',
       });
     });
