@@ -320,6 +320,7 @@ export default function AdminWhatsappPage() {
   const [respuestas, setRespuestas] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState<string | null>(null);
   const [cuentaPrincipal, setCuentaPrincipal] = useState<CuentaBancaria | null>(null);
+  const [horarioAtencion, setHorarioAtencion] = useState('');
   const [permisoNotificaciones, setPermisoNotificaciones] =
     useState<NotificationPermission | 'no-disponible'>('no-disponible');
   const [cargandoBitacora, setCargandoBitacora] = useState(false);
@@ -375,6 +376,8 @@ export default function AdminWhatsappPage() {
       if (!silencioso) setLoading(false);
       return;
     }
+
+    setHorarioAtencion(String(empresa.horario_atencion || '').trim());
 
     const { data: cuentaData } = await supabase
       .from('cuentas_bancarias')
@@ -829,7 +832,9 @@ export default function AdminWhatsappPage() {
       return;
     }
 
-    setRespuestas((actual) => ({ ...actual, [conversacion.clave]: '' }));
+    if (!mensajeRapido?.trim()) {
+      setRespuestas((actual) => ({ ...actual, [conversacion.clave]: '' }));
+    }
     setEnviando(null);
     cargarMensajes();
   }
@@ -1321,6 +1326,29 @@ export default function AdminWhatsappPage() {
                             ? 'Enviar cuenta bancaria'
                             : 'Falta cuenta principal'}
                         </button>
+                        {horarioAtencion ? (
+                          <button
+                            type="button"
+                            onClick={() => enviarRespuesta(
+                              conversacionActiva,
+                              `Hola, nuestro horario de atención es:\n${horarioAtencion}`
+                            )}
+                            disabled={enviando === conversacionActiva.clave}
+                            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-black text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+                            title="Enviar el horario configurado en Empresa"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Enviar horario
+                          </button>
+                        ) : (
+                          <a
+                            href="/admin/configuracion"
+                            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-black text-amber-900 hover:bg-amber-100"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Configurar horario
+                          </a>
+                        )}
                       </div>
                     )}
                     <div className="grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_150px] lg:items-end">

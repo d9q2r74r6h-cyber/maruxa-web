@@ -11,6 +11,7 @@ export type Empresa = {
   dominio: string | null;
   logo_url: string | null;
   telefono: string | null;
+  horario_atencion?: string | null;
   email: string | null;
   iva_porcentaje?: number | null;
   direccion: string | null;

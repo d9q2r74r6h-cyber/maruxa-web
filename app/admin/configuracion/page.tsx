@@ -17,6 +17,7 @@ type EmpresaConfig = {
   razon_social: string;
   rut: string;
   telefono: string | null;
+  horario_atencion?: string | null;
   email: string | null;
   whatsapp: string | null;
   logo_url: string | null;
@@ -139,6 +140,7 @@ function bancosEquivalentes(a: string, b: string) {
 
 export default function ConfiguracionPage() {
   const [empresa, setEmpresa] = useState<EmpresaConfig | null>(null);
+  const [horarioDisponible, setHorarioDisponible] = useState(false);
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [impuestos, setImpuestos] = useState<ImpuestoAdicional[]>([]);
   const [cuentasBancarias, setCuentasBancarias] = useState<CuentaBancaria[]>([]);
@@ -216,6 +218,7 @@ export default function ConfiguracionPage() {
     }
 
     setEmpresa(empresaData as EmpresaConfig);
+    setHorarioDisponible(Object.prototype.hasOwnProperty.call(empresaData, 'horario_atencion'));
 
     const { data: configuracionesData, error: configuracionesError } = await supabase
       .from('configuraciones_productos')
@@ -453,6 +456,7 @@ export default function ConfiguracionPage() {
         razon_social: empresa.razon_social,
         rut: empresa.rut,
         telefono: formatearTelefonoChile(empresa.telefono) || null,
+        ...(horarioDisponible ? { horario_atencion: empresa.horario_atencion?.trim() || null } : {}),
         email: empresa.email,
         whatsapp: formatearTelefonoChile(empresa.whatsapp) || null,
         logo_url: empresa.logo_url,
@@ -1007,6 +1011,25 @@ export default function ConfiguracionPage() {
               placeholder="Dirección"
               className="rounded-2xl border px-5 py-4 font-bold"
             />
+
+            <label className="grid gap-2 md:col-span-2">
+              <span className="text-xs font-black uppercase tracking-wide text-maruxa-cafe/60">
+                Horario de atención
+              </span>
+              <textarea
+                value={empresa.horario_atencion || ''}
+                onChange={(e) => setEmpresa({ ...empresa, horario_atencion: e.target.value })}
+                disabled={!horarioDisponible}
+                rows={4}
+                placeholder={'Escribe los días y horarios de atención, incluyendo domingos o feriados si corresponde.'}
+                className="w-full rounded-2xl border px-5 py-4 font-bold disabled:bg-gray-100"
+              />
+              <span className="text-xs font-semibold text-maruxa-cafe/60">
+                {horarioDisponible
+                  ? 'Este texto se usará en la respuesta rápida de WhatsApp. Guarda la configuración después de editarlo.'
+                  : 'Para habilitar este campo, primero se debe aplicar la actualización de base de datos del horario.'}
+              </span>
+            </label>
           </div>
         </section>
 
