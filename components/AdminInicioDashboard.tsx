@@ -22,8 +22,9 @@ type PedidoResumen = {
   cliente: string;
   total: number;
   estado: string;
-  fecha_retiro: string;
-  hora_retiro: string;
+  fecha_retiro: string | null;
+  hora_retiro: string | null;
+  datos_retiro_pendientes?: boolean;
   created_at: string | null;
 };
 
@@ -68,7 +69,7 @@ function dinero(valor: number) {
   return `$${Math.round(valor || 0).toLocaleString('es-CL')}`;
 }
 
-function fechaCorta(fecha: string) {
+function fechaCorta(fecha: string | null) {
   if (!fecha) return 'Sin fecha';
   return new Date(`${fecha}T12:00:00`).toLocaleDateString('es-CL', {
     weekday: 'short',
@@ -112,7 +113,7 @@ export function AdminInicioDashboard() {
       const consultaPedidos = puedeVerPedidos
         ? supabase
             .from('pedidos')
-            .select('id,cliente,total,estado,fecha_retiro,hora_retiro,created_at')
+            .select('id,cliente,total,estado,fecha_retiro,hora_retiro,datos_retiro_pendientes,created_at')
             .eq('empresa_id', perfil.empresa_id)
             .order('created_at', { ascending: false })
             .limit(250)
@@ -164,6 +165,7 @@ export function AdminInicioDashboard() {
   const retirosHoy = pedidos.filter(
     (pedido) =>
       pedido.fecha_retiro === hoy &&
+      !pedido.datos_retiro_pendientes &&
       !['entregado', 'cancelado', 'anulado'].includes(pedido.estado)
   );
   const montoMes = pedidos
@@ -189,8 +191,8 @@ export function AdminInicioDashboard() {
   const proximosPendientes = [...pedidosPendientes]
     .sort(
       (a, b) =>
-        `${a.fecha_retiro}T${a.hora_retiro}`.localeCompare(
-          `${b.fecha_retiro}T${b.hora_retiro}`
+        `${a.datos_retiro_pendientes ? '9999-12-31' : a.fecha_retiro || '9999-12-31'}T${a.hora_retiro || '23:59'}`.localeCompare(
+          `${b.datos_retiro_pendientes ? '9999-12-31' : b.fecha_retiro || '9999-12-31'}T${b.hora_retiro || '23:59'}`
         )
     )
     .slice(0, 5);
@@ -444,7 +446,9 @@ export function AdminInicioDashboard() {
                         <div>
                           <p className="font-black text-maruxa-chocolate">#{pedido.id} · {pedido.cliente}</p>
                           <p className="mt-1 text-sm font-bold text-maruxa-cafe/65">
-                            Retiro {fechaCorta(pedido.fecha_retiro)} · {pedido.hora_retiro}
+                            {pedido.fecha_retiro && !pedido.datos_retiro_pendientes
+                              ? `Retiro ${fechaCorta(pedido.fecha_retiro)} · ${pedido.hora_retiro || 'hora por confirmar'}`
+                              : 'Retiro por confirmar'}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 sm:text-right">

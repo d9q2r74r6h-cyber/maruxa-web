@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { obtenerCanalPedidosWhatsapp } from '@/lib/whatsapp-canales';
 import { enviarPorWhatsapp, resolverPlantillaWhatsapp } from '@/lib/whatsapp-api';
 import { debeRecibirPedido } from '@/lib/repartidores';
+import { describirRetiro } from '@/lib/retiro-pedidos';
 
 function crearAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -46,7 +47,7 @@ export async function POST(request: Request) {
   const [{ data: pedido }, { data: funcionarios }] = await Promise.all([
     admin
       .from('pedidos')
-      .select('id,cliente,telefono,productos,total,observaciones')
+      .select('id,cliente,telefono,productos,total,observaciones,fecha_retiro,hora_retiro,datos_retiro_pendientes')
       .eq('empresa_id', perfil.empresa_id)
       .eq('id', pedidoId)
       .maybeSingle(),
@@ -122,13 +123,14 @@ export async function POST(request: Request) {
     const valores = [
       funcionario.nombre_completo || 'Trabajador',
       String(pedido.id),
-      cliente?.razon_social || pedido.cliente || 'Cliente no identificado',
+      pedido.datos_retiro_pendientes ? 'Nombre por confirmar' : pedido.cliente || cliente?.razon_social || 'Cliente no identificado',
       pedido.telefono || 'Sin teléfono',
       cliente?.direccion || 'Sin dirección registrada',
       cliente?.repartidor_nombre || 'Sin repartidor asignado',
       detalleProductos,
       `$${Number(pedido.total || 0).toLocaleString('es-CL')}`,
-      pedido.observaciones || 'Sin observaciones',
+      [`Retiro: ${pedido.datos_retiro_pendientes ? 'Fecha y hora por confirmar' : describirRetiro(pedido.fecha_retiro, pedido.hora_retiro)}.`, pedido.observaciones]
+        .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 900),
     ];
     const { respuesta, data, texto } = await enviarPorWhatsapp(canal, {
       messaging_product: 'whatsapp',

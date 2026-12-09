@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BellRing, Printer } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
+import { describirRetiro, retiroCoincideConRecepcion } from '@/lib/retiro-pedidos';
 
 
 type Pedido = {
@@ -11,11 +12,12 @@ type Pedido = {
   cliente: string;
   telefono: string;
   total: number;
-  fecha_retiro: string;
-  hora_retiro: string;
+  fecha_retiro: string | null;
+  hora_retiro: string | null;
   observaciones: string | null;
   estado: string;
   origen?: string | null;
+  datos_retiro_pendientes?: boolean;
   productos: {
     nombre: string;
     cantidad: number;
@@ -34,6 +36,32 @@ export default function AdminPedidosPage() {
   const [guardandoRetiro, setGuardandoRetiro] = useState<number | null>(null);
   const [enviandoMensaje, setEnviandoMensaje] = useState<string | null>(null);
   const [reenviandoAviso, setReenviandoAviso] = useState<number | null>(null);
+  const [generandoEnlace, setGenerandoEnlace] = useState<number | null>(null);
+  const [enlacesRetiro, setEnlacesRetiro] = useState<Record<number, string>>({});
+  const retirosGuardados = useRef<Record<number, { cliente: string; fecha: string; hora: string }>>({});
+
+  async function generarEnlaceRetiro(pedido: Pedido) {
+    const { data: sesion } = await supabase.auth.getSession();
+    if (!sesion.session) { alert('Tu sesión expiró. Vuelve a iniciar sesión.'); return; }
+    setGenerandoEnlace(pedido.id);
+    try {
+      const res = await fetch('/api/admin/pedidos/enlace-retiro', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sesion.session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pedidoId: pedido.id }),
+      });
+      const datos = await res.json();
+      if (!res.ok) { alert(datos.error || 'No se pudo generar el enlace.'); return; }
+      setEnlacesRetiro((actuales) => ({ ...actuales, [pedido.id]: datos.enlace }));
+      setPedidos((actuales) => actuales.map((actual) => actual.id === pedido.id
+        ? { ...actual, datos_retiro_pendientes: true }
+        : actual));
+    } catch {
+      alert('No se pudo generar el enlace. Revisa tu conexión.');
+    } finally {
+      setGenerandoEnlace(null);
+    }
+  }
 
   async function reenviarAvisoPasteleria(pedido: Pedido) {
     if (!window.confirm(`Se reenviará el pedido #${pedido.id} por WhatsApp a todos los trabajadores seleccionados. ¿Continuar?`)) return;
@@ -81,7 +109,7 @@ export default function AdminPedidosPage() {
       )
       .join('');
 
-    ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Pedido ${pedido.id}</title><style>@page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:12px}h1{font-size:20px;margin:0 0 4px}.encabezado{border-bottom:2px dashed #111;padding-bottom:8px;margin-bottom:10px}.dato{margin:3px 0}.numero{font-size:17px;font-weight:800}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{text-align:left;border-bottom:1px solid #aaa;padding:6px 3px}th:first-child,td:first-child{width:32px;text-align:center}.total{border-top:2px solid #111;padding-top:8px;text-align:right;font-size:17px;font-weight:800}.observaciones{margin-top:12px;border:2px solid #111;padding:8px;font-weight:700;white-space:pre-wrap}.pie{margin-top:18px;text-align:center;font-size:10px}</style></head><body><div class="encabezado"><h1>Panadería Maruxa</h1><div class="numero">COMANDA #${escapar(pedido.id)}</div><div class="dato">Cliente: ${escapar(pedido.cliente)}</div><div class="dato">Teléfono: ${escapar(pedido.telefono)}</div><div class="dato">Retiro: ${escapar(pedido.fecha_retiro)} ${escapar(pedido.hora_retiro)}</div></div><table><thead><tr><th>Cant.</th><th>Producto</th><th>Precio</th></tr></thead><tbody>${productos}</tbody></table><div class="total">TOTAL $${Number(pedido.total || 0).toLocaleString('es-CL')}</div>${pedido.observaciones ? `<div class="observaciones">OBSERVACIONES<br>${escapar(pedido.observaciones)}</div>` : ''}<div class="pie">Pedido recibido por ${escapar(pedido.origen || 'Maruxa')}<br>${new Date().toLocaleString('es-CL')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
+    ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Pedido ${pedido.id}</title><style>@page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:12px}h1{font-size:20px;margin:0 0 4px}.encabezado{border-bottom:2px dashed #111;padding-bottom:8px;margin-bottom:10px}.dato{margin:3px 0}.numero{font-size:17px;font-weight:800}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{text-align:left;border-bottom:1px solid #aaa;padding:6px 3px}th:first-child,td:first-child{width:32px;text-align:center}.total{border-top:2px solid #111;padding-top:8px;text-align:right;font-size:17px;font-weight:800}.observaciones{margin-top:12px;border:2px solid #111;padding:8px;font-weight:700;white-space:pre-wrap}.pie{margin-top:18px;text-align:center;font-size:10px}</style></head><body><div class="encabezado"><h1>Panadería Maruxa</h1><div class="numero">COMANDA #${escapar(pedido.id)}</div><div class="dato">Cliente: ${escapar(pedido.datos_retiro_pendientes ? 'Por confirmar' : pedido.cliente)}</div><div class="dato">Teléfono: ${escapar(pedido.telefono)}</div><div class="dato">Retiro: ${escapar(pedido.datos_retiro_pendientes ? 'Fecha y hora por confirmar' : describirRetiro(pedido.fecha_retiro, pedido.hora_retiro))}</div></div><table><thead><tr><th>Cant.</th><th>Producto</th><th>Precio</th></tr></thead><tbody>${productos}</tbody></table><div class="total">TOTAL $${Number(pedido.total || 0).toLocaleString('es-CL')}</div>${pedido.observaciones ? `<div class="observaciones">OBSERVACIONES<br>${escapar(pedido.observaciones)}</div>` : ''}<div class="pie">Pedido recibido por ${escapar(pedido.origen || 'Maruxa')}<br>${new Date().toLocaleString('es-CL')}</div><script>window.onload=()=>window.print()<\/script></body></html>`);
     ventana.document.close();
   }
   async function cambiarEstado(id: number, estado: string) {
@@ -114,13 +142,22 @@ export default function AdminPedidosPage() {
       return;
     }
 
+    if (!pedido.cliente.trim()) {
+      alert('Ingresa el nombre del cliente.');
+      return;
+    }
+
     setGuardandoRetiro(pedido.id);
 
     const { error } = await supabase
       .from('pedidos')
       .update({
-        fecha_retiro: pedido.fecha_retiro,
-        hora_retiro: pedido.hora_retiro,
+        cliente: pedido.cliente.trim(),
+        fecha_retiro: pedido.fecha_retiro || null,
+        hora_retiro: pedido.hora_retiro || null,
+        ...(pedido.datos_retiro_pendientes && pedido.fecha_retiro && pedido.hora_retiro
+          ? { datos_retiro_pendientes: false }
+          : {}),
       })
       .eq('id', pedido.id)
       .eq('empresa_id', empresa.id);
@@ -137,7 +174,7 @@ export default function AdminPedidosPage() {
 
   function actualizarPedidoLocal(
     id: number,
-    campo: 'fecha_retiro' | 'hora_retiro',
+    campo: 'cliente' | 'fecha_retiro' | 'hora_retiro',
     valor: string
   ) {
     setPedidos((actuales) =>
@@ -151,6 +188,19 @@ export default function AdminPedidosPage() {
     pedido: Pedido,
     tipo: 'confirmacion' | 'listo'
   ) {
+    if (tipo === 'confirmacion' && pedido.datos_retiro_pendientes) {
+      alert('El nombre y el retiro están pendientes. Guarda los datos confirmados antes de enviar la confirmación.');
+      return;
+    }
+    if (tipo === 'confirmacion' && (!pedido.fecha_retiro || !pedido.hora_retiro)) {
+      alert('Ingresa y guarda la fecha y hora de retiro antes de confirmar con el cliente.');
+      return;
+    }
+    const guardado = retirosGuardados.current[pedido.id];
+    if (tipo === 'confirmacion' && (!guardado || guardado.cliente !== pedido.cliente || guardado.fecha !== (pedido.fecha_retiro || '') || guardado.hora !== (pedido.hora_retiro || ''))) {
+      alert('Guarda los cambios del cliente y del retiro antes de confirmar.');
+      return;
+    }
     const {
       data: { session },
     } = await supabase.auth.getSession();
@@ -221,7 +271,11 @@ export default function AdminPedidosPage() {
       return;
     }
   
-    setPedidos((data as Pedido[]) || []);
+    const pedidosCargados = (data as Pedido[]) || [];
+    retirosGuardados.current = Object.fromEntries(pedidosCargados.map((pedido) => [pedido.id, {
+      cliente: pedido.cliente || '', fecha: pedido.fecha_retiro || '', hora: pedido.hora_retiro || '',
+    }]));
+    setPedidos(pedidosCargados);
     setLoading(false);
   }
 
@@ -383,9 +437,15 @@ export default function AdminPedidosPage() {
                           )}
                         </div>
 
-                  <h2 className="mt-2 text-3xl font-black text-maruxa-chocolate">
-                    {pedido.cliente}
-                  </h2>
+                  <label className="mt-3 grid gap-1 text-xs font-black uppercase tracking-wide text-maruxa-cafe/60">
+                    Nombre del cliente
+                    <input
+                      value={pedido.cliente || ''}
+                      onChange={(event) => actualizarPedidoLocal(pedido.id, 'cliente', event.target.value)}
+                      maxLength={120}
+                      className="rounded-xl border border-maruxa-rojo/10 bg-white px-3 py-2 text-base font-black normal-case text-maruxa-chocolate"
+                    />
+                  </label>
 
                   <div className="mt-4 space-y-2 text-sm font-bold text-maruxa-cafe/80">
                     <p>
@@ -435,9 +495,19 @@ export default function AdminPedidosPage() {
                         disabled={guardandoRetiro === pedido.id}
                         className="self-end rounded-xl bg-maruxa-chocolate px-4 py-2 text-sm font-black text-white disabled:opacity-50"
                       >
-                        {guardandoRetiro === pedido.id ? 'Guardando...' : 'Guardar'}
+                        {guardandoRetiro === pedido.id ? 'Guardando...' : 'Guardar datos'}
                       </button>
                     </div>
+
+                    {(!pedido.fecha_retiro || !pedido.hora_retiro) && (
+                      <p className="text-amber-800">Retiro pendiente de confirmar con el cliente.</p>
+                    )}
+                    {pedido.datos_retiro_pendientes && (
+                      <p className="text-amber-800">El nombre y el retiro están pendientes de completar por el cliente.</p>
+                    )}
+                    {retiroCoincideConRecepcion(pedido) && (
+                      <p className="text-amber-800">La fecha y hora coinciden con la recepción del pedido. Comprueba el retiro con el cliente.</p>
+                    )}
 
                     {pedido.observaciones && (
                       <p>
@@ -498,6 +568,19 @@ export default function AdminPedidosPage() {
   >
     WhatsApp Cliente
   </a>
+
+  {pedido.origen === 'whatsapp_carrito' && !['entregado', 'cancelado', 'anulado'].includes(pedido.estado) && (
+    <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+      <p className="text-xs font-bold text-amber-900">Solicita el nombre y retiro al cliente. Al generar otro enlace, el anterior deja de funcionar y los datos actuales quedan pendientes de confirmar.</p>
+      <button type="button" onClick={() => void generarEnlaceRetiro(pedido)} disabled={generandoEnlace === pedido.id} className="mt-2 w-full rounded-xl border border-amber-500 bg-white px-3 py-2 text-sm font-black text-amber-900 disabled:opacity-50">
+        {generandoEnlace === pedido.id ? 'Generando…' : 'Generar enlace de datos'}
+      </button>
+      {enlacesRetiro[pedido.id] && <div className="mt-2 grid gap-2">
+        <input aria-label="Enlace para completar el pedido" readOnly value={enlacesRetiro[pedido.id]} className="w-full rounded-lg border bg-white p-2 text-xs" />
+        <a href={`https://wa.me/${pedido.telefono.replace(/\D/g, '')}?text=${encodeURIComponent(`Hola, completa tu nombre y fecha de retiro para el pedido #${pedido.id}: ${enlacesRetiro[pedido.id]}`)}`} target="_blank" rel="noreferrer" className="rounded-xl bg-green-700 px-3 py-2 text-center text-sm font-black text-white">Abrir WhatsApp con el enlace</a>
+      </div>}
+    </div>
+  )}
 
   <button
     type="button"
