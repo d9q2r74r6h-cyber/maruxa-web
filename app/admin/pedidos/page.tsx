@@ -5,6 +5,7 @@ import { BellRing, Printer } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
 import { describirRetiro, retiroCoincideConRecepcion } from '@/lib/retiro-pedidos';
+import { esPedidoRetiro2447 } from '@/lib/canal-retiro';
 
 
 type Pedido = {
@@ -18,6 +19,8 @@ type Pedido = {
   estado: string;
   origen?: string | null;
   datos_retiro_pendientes?: boolean;
+  whatsapp_payload?: unknown;
+  whatsapp_message_id?: string | null;
   productos: {
     nombre: string;
     cantidad: number;
@@ -505,7 +508,7 @@ export default function AdminPedidosPage() {
                     {pedido.datos_retiro_pendientes && (
                       <p className="text-amber-800">El nombre y el retiro están pendientes de completar por el cliente.</p>
                     )}
-                    {retiroCoincideConRecepcion(pedido) && (
+                    {esPedidoRetiro2447(pedido) && retiroCoincideConRecepcion(pedido) && (
                       <p className="text-amber-800">La fecha y hora coinciden con la recepción del pedido. Comprueba el retiro con el cliente.</p>
                     )}
 
@@ -569,7 +572,7 @@ export default function AdminPedidosPage() {
     WhatsApp Cliente
   </a>
 
-  {pedido.origen === 'whatsapp_carrito' && !['entregado', 'cancelado', 'anulado'].includes(pedido.estado) && (
+  {pedido.origen === 'whatsapp_carrito' && esPedidoRetiro2447(pedido) && !['entregado', 'cancelado', 'anulado'].includes(pedido.estado) && (
     <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
       <p className="text-xs font-bold text-amber-900">Solicita el nombre y retiro al cliente. Al generar otro enlace, el anterior deja de funcionar y los datos actuales quedan pendientes de confirmar.</p>
       <button type="button" onClick={() => void generarEnlaceRetiro(pedido)} disabled={generandoEnlace === pedido.id} className="mt-2 w-full rounded-xl border border-amber-500 bg-white px-3 py-2 text-sm font-black text-amber-900 disabled:opacity-50">

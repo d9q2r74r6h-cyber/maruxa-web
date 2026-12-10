@@ -4,6 +4,7 @@ import { obtenerCanalPedidosWhatsapp } from '@/lib/whatsapp-canales';
 import { enviarPorWhatsapp, resolverPlantillaWhatsapp } from '@/lib/whatsapp-api';
 import { debeRecibirPedido } from '@/lib/repartidores';
 import { describirRetiro } from '@/lib/retiro-pedidos';
+import { esPedidoRetiro2447 } from '@/lib/canal-retiro';
 
 function crearAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
   const [{ data: pedido }, { data: funcionarios }] = await Promise.all([
     admin
       .from('pedidos')
-      .select('id,cliente,telefono,productos,total,observaciones,fecha_retiro,hora_retiro,datos_retiro_pendientes')
+      .select('id,cliente,telefono,productos,total,observaciones,fecha_retiro,hora_retiro,datos_retiro_pendientes,whatsapp_payload,whatsapp_message_id')
       .eq('empresa_id', perfil.empresa_id)
       .eq('id', pedidoId)
       .maybeSingle(),
@@ -123,14 +124,18 @@ export async function POST(request: Request) {
     const valores = [
       funcionario.nombre_completo || 'Trabajador',
       String(pedido.id),
-      pedido.datos_retiro_pendientes ? 'Nombre por confirmar' : pedido.cliente || cliente?.razon_social || 'Cliente no identificado',
+      esPedidoRetiro2447(pedido, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER)
+        ? (pedido.datos_retiro_pendientes ? 'Nombre por confirmar' : pedido.cliente || cliente?.razon_social || 'Cliente no identificado')
+        : cliente?.razon_social || pedido.cliente || 'Cliente no identificado',
       pedido.telefono || 'Sin teléfono',
       cliente?.direccion || 'Sin dirección registrada',
       cliente?.repartidor_nombre || 'Sin repartidor asignado',
       detalleProductos,
       `$${Number(pedido.total || 0).toLocaleString('es-CL')}`,
-      [`Retiro: ${pedido.datos_retiro_pendientes ? 'Fecha y hora por confirmar' : describirRetiro(pedido.fecha_retiro, pedido.hora_retiro)}.`, pedido.observaciones]
-        .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 900),
+      esPedidoRetiro2447(pedido, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER)
+        ? [`Retiro: ${pedido.datos_retiro_pendientes ? 'Fecha y hora por confirmar' : describirRetiro(pedido.fecha_retiro, pedido.hora_retiro)}.`, pedido.observaciones]
+            .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 900)
+        : pedido.observaciones || 'Sin observaciones',
     ];
     const { respuesta, data, texto } = await enviarPorWhatsapp(canal, {
       messaging_product: 'whatsapp',

@@ -15,6 +15,7 @@ import { debeRecibirPedido } from '@/lib/repartidores';
 import { telefonosCoinciden } from '@/lib/telefonos';
 import { retiroPendienteWhatsApp } from '@/lib/retiro-pedidos';
 import { crearEnlaceRetiro, urlEnlaceRetiro } from '@/lib/enlace-retiro';
+import { esCanalRetiro2447 } from '@/lib/canal-retiro';
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -168,13 +169,13 @@ async function enviarCorreoPedidoWhatsApp(pedido: any) {
     html: `
       <h1>Nuevo pedido desde WhatsApp</h1>
       <p><strong>Pedido:</strong> #${escaparHtml(pedido.id)}</p>
-      <p><strong>Nombre de WhatsApp (por confirmar):</strong> ${escaparHtml(pedido.cliente)}</p>
+      <p><strong>${pedido.datos_retiro_pendientes ? 'Nombre de WhatsApp (por confirmar)' : 'Cliente'}:</strong> ${escaparHtml(pedido.cliente)}</p>
       <p><strong>Teléfono:</strong> ${escaparHtml(pedido.telefono)}</p>
       <p><strong>Dirección:</strong> ${escaparHtml(pedido.direccion || 'Sin dirección registrada')}</p>
       <p><strong>Repartidor:</strong> ${escaparHtml(pedido.repartidor || 'Sin repartidor asignado')}</p>
       <p><strong>Fecha recepción:</strong> ${escaparHtml(pedido.fecha_recepcion)}</p>
       <p><strong>Hora recepción:</strong> ${escaparHtml(pedido.hora_recepcion)}</p>
-      <p><strong>Retiro:</strong> Fecha y hora por confirmar con el cliente.</p>
+      ${pedido.datos_retiro_pendientes ? '<p><strong>Retiro:</strong> Fecha y hora por confirmar con el cliente.</p>' : ''}
       <h2>Productos</h2>
       <ul>${productosHtml}</ul>
       <p><strong>Total:</strong> $${Number(pedido.total || 0).toLocaleString('es-CL')}</p>
@@ -192,7 +193,7 @@ async function enviarCorreoPedidoWhatsApp(pedido: any) {
 async function responderPedidoWhatsApp(
   telefono: string,
   pedidoId: string | number,
-  enlaceRetiro: string,
+  enlaceRetiro: string | null,
   phoneNumberId?: string | null
 ) {
   const canal = obtenerCanalWhatsapp(phoneNumberId);
@@ -206,7 +207,9 @@ async function responderPedidoWhatsApp(
         type: 'text',
         text: {
           preview_url: false,
-          body: `Hola, recibimos tu pedido #${pedidoId} en Panadería Maruxa. Para completarlo, ingresa tu nombre y la fecha y hora de retiro en este enlace:\n${enlaceRetiro}\nLuego revisaremos tu pedido y confirmaremos su disponibilidad.`,
+          body: enlaceRetiro
+            ? `Hola, recibimos tu pedido #${pedidoId} en Panadería Maruxa. Para completarlo, ingresa tu nombre y la fecha y hora de retiro en este enlace:\n${enlaceRetiro}\nLuego revisaremos tu pedido y confirmaremos su disponibilidad.`
+            : `Hola, recibimos tu pedido #${pedidoId} en Panadería Maruxa. Lo revisaremos y te confirmaremos disponibilidad, total y horario de retiro. Gracias por preferirnos.`,
         },
       });
 
@@ -1129,11 +1132,11 @@ export async function POST(request: Request) {
         `WhatsApp ${mensaje.from || ''}`;
       const direccionCliente = clienteRegistrado?.direccion || null;
       const repartidorCliente = clienteRegistrado?.repartidor_nombre || null;
-      const observacionesPedido = [
-        'Pedido recibido desde el carro de WhatsApp.',
-        faltantes.length ? `Revisar codigos sin coincidencia: ${faltantes.join(', ')}` : '',
-      ].filter(Boolean).join(' ');
-      const enlaceRetiro = crearEnlaceRetiro();
+      const es2447 = esCanalRetiro2447(valor.metadata, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER);
+      const observacionesPedido = es2447
+        ? ['Pedido recibido desde el carro de WhatsApp.', faltantes.length ? `Revisar codigos sin coincidencia: ${faltantes.join(', ')}` : ''].filter(Boolean).join(' ')
+        : faltantes.length ? `Revisar codigos sin coincidencia: ${faltantes.join(', ')}` : 'Pedido recibido desde el carro de WhatsApp. Confirmar fecha y hora de retiro con el cliente.';
+      const enlaceRetiro = es2447 ? crearEnlaceRetiro() : null;
 
       const { data: pedido, error: errorPedido } = await admin
         .from('pedidos')
@@ -1144,10 +1147,12 @@ export async function POST(request: Request) {
           email: '',
           productos: productosPedido,
           total,
-          ...retiroPendienteWhatsApp(),
-          datos_retiro_pendientes: true,
-          enlace_retiro_hash: enlaceRetiro.hash,
-          enlace_retiro_expira: enlaceRetiro.expira,
+          ...(enlaceRetiro ? {
+            ...retiroPendienteWhatsApp(),
+            datos_retiro_pendientes: true,
+            enlace_retiro_hash: enlaceRetiro.hash,
+            enlace_retiro_expira: enlaceRetiro.expira,
+          } : { fecha_retiro: fechaHoraRecepcion.fecha, hora_retiro: fechaHoraRecepcion.hora }),
           observaciones: observacionesPedido,
           estado: 'pendiente',
           origen: 'whatsapp_carrito',
@@ -1170,6 +1175,7 @@ export async function POST(request: Request) {
               total,
               fecha_recepcion: fechaHoraRecepcion.fecha,
               hora_recepcion: fechaHoraRecepcion.hora,
+              datos_retiro_pendientes: es2447,
               observaciones: observacionesPedido,
             })
           : null;
@@ -1178,7 +1184,7 @@ export async function POST(request: Request) {
           ? await responderPedidoWhatsApp(
               telefonoCliente,
               pedido.id,
-              urlEnlaceRetiro(enlaceRetiro.token),
+              enlaceRetiro ? urlEnlaceRetiro(enlaceRetiro.token) : null,
               valor.metadata?.phone_number_id
             )
           : null;
@@ -1193,7 +1199,7 @@ export async function POST(request: Request) {
                 telefono: telefonoCliente,
                 productos: productosPedido,
                 total,
-                observaciones: `${observacionesPedido} Nombre y retiro pendientes de completar por el cliente.`,
+                observaciones: es2447 ? `${observacionesPedido} Nombre y retiro pendientes de completar por el cliente.` : observacionesPedido,
                 direccion: direccionCliente,
                 repartidor: repartidorCliente,
               },

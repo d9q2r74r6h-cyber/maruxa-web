@@ -4,6 +4,7 @@ import { Resend } from 'resend';
 import { hashEnlaceRetiro } from '@/lib/enlace-retiro';
 import { requiereAnticipacionProducto } from '@/lib/anticipacion-producto';
 import { validarDatosRetiroCliente } from '@/lib/retiro-pedidos';
+import { esPedidoRetiro2447 } from '@/lib/canal-retiro';
 
 function respuesta(datos: Record<string, unknown>, status = 200) {
   return NextResponse.json(datos, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -31,13 +32,16 @@ export async function POST(request: Request) {
   });
   const ahora = new Date();
   const { data: pedido, error } = await admin.from('pedidos')
-    .select('id,empresa_id,cliente,telefono,productos,total,fecha_retiro,hora_retiro,estado,datos_retiro_pendientes')
+    .select('id,empresa_id,cliente,telefono,productos,total,fecha_retiro,hora_retiro,estado,datos_retiro_pendientes,whatsapp_payload,whatsapp_message_id')
     .eq('enlace_retiro_hash', hash)
     .eq('origen', 'whatsapp_carrito')
     .gt('enlace_retiro_expira', ahora.toISOString())
     .maybeSingle();
   if (error) return respuesta({ error: 'No fue posible consultar el pedido. Intenta nuevamente.' }, 503);
   if (!pedido) return respuesta({ error: 'Este enlace no es válido o ha vencido. Contáctanos por WhatsApp para continuar.' }, 404);
+  if (!esPedidoRetiro2447(pedido, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER)) {
+    return respuesta({ error: 'Este enlace no está disponible. Contáctanos por WhatsApp para continuar.' }, 404);
+  }
   if (!pedido.datos_retiro_pendientes) return respuesta({ estado: 'completado', pedido: pedido.id });
   if (['entregado', 'cancelado', 'anulado'].includes(String(pedido.estado || ''))) {
     return respuesta({ error: 'Este pedido ya no admite cambios. Contáctanos por WhatsApp.' }, 409);

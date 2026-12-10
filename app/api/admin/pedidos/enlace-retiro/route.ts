@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { crearEnlaceRetiro, urlEnlaceRetiro } from '@/lib/enlace-retiro';
+import { esPedidoRetiro2447 } from '@/lib/canal-retiro';
 
 function respuesta(datos: Record<string, unknown>, status = 200) {
   return NextResponse.json(datos, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -25,6 +26,14 @@ export async function POST(request: Request) {
   const cuerpo = await request.json().catch(() => null);
   const pedidoId = Number(cuerpo?.pedidoId);
   if (!Number.isSafeInteger(pedidoId) || pedidoId <= 0) return respuesta({ error: 'Pedido inválido.' }, 400);
+
+  const { data: original, error: errorConsulta } = await admin.from('pedidos')
+    .select('whatsapp_payload,whatsapp_message_id').eq('id', pedidoId)
+    .eq('empresa_id', perfil.empresa_id).eq('origen', 'whatsapp_carrito').maybeSingle();
+  if (errorConsulta) return respuesta({ error: 'No se pudo consultar el canal del pedido.' }, 503);
+  if (!original || !esPedidoRetiro2447(original, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER)) {
+    return respuesta({ error: 'El enlace de retiro está disponible solo para pedidos del WhatsApp 2447.' }, 409);
+  }
 
   const enlace = crearEnlaceRetiro();
   const { data: pedido, error } = await admin.from('pedidos')
