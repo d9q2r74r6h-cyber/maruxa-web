@@ -1236,7 +1236,7 @@ export default function AdminRecetasPage() {
 
               <section className="mt-8 grid gap-6 lg:grid-cols-2">
                 <div className="rounded-[28px] border border-maruxa-crema bg-maruxa-crema p-5 shadow-sm">
-                  <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+                  <div className="flex min-h-[88px] flex-col justify-between gap-2 md:flex-row md:items-start">
                     <div>
                       <h3 className="text-xl font-black text-maruxa-chocolate">
                         Receta base
@@ -1255,10 +1255,15 @@ export default function AdminRecetasPage() {
                     </div>
                   </div>
 
-                  <div className="mt-5 overflow-x-auto rounded-2xl border border-maruxa-crema bg-white">
-                    <table className="w-full text-sm">
+                  <div className="mt-5 overflow-x-auto rounded-2xl border border-maruxa-crema bg-white" role="region" aria-label="Tabla de receta base" tabIndex={0}>
+                    <table className="w-full min-w-[710px] table-fixed text-sm">
+                      <colgroup>
+                        <col className="w-[190px]" /><col className="w-[80px]" />
+                        <col className="w-[80px]" /><col className="w-[110px]" />
+                        <col className="w-[125px]" /><col />
+                      </colgroup>
                       <thead className="bg-red-700 text-white">
-                        <tr>
+                        <tr className="h-[104px]">
                           <th className="px-4 py-3 text-left">Materia prima</th>
                           <th className="px-4 py-3 text-right">Cantidad</th>
                           <th className="px-4 py-3 text-center">Unidad</th>
@@ -1272,9 +1277,9 @@ export default function AdminRecetasPage() {
                         {detalleIngredientes.map((item, index) => (
                           <tr
                             key={index}
-                            className="border-b last:border-none hover:bg-maruxa-crema/40"
+                            className="border-b last:border-none hover:bg-maruxa-crema/40 [&_td:not(:first-child)]:whitespace-nowrap"
                           >
-                            <td className="px-4 py-3 font-bold">
+                            <td className="break-words px-4 py-3 font-bold">
                               {item.recurso?.nombre || '-'}
                             </td>
 
@@ -1306,7 +1311,7 @@ export default function AdminRecetasPage() {
                           </tr>
                         ))}
 
-                        <tr className="bg-maruxa-crema font-black text-maruxa-chocolate">
+                        <tr className="h-[96px] bg-maruxa-crema font-black text-maruxa-chocolate">
                           <td className="px-4 py-4">TOTAL MATERIAS PRIMAS</td>
                           <td className="px-4 py-4 text-right">
                             {totalCantidadReceta.toLocaleString('es-CL', {
@@ -1326,18 +1331,24 @@ export default function AdminRecetasPage() {
                 </div>
 
                 <div className="rounded-[28px] border border-maruxa-crema bg-maruxa-crema p-5 shadow-sm">
-                  <h3 className="text-xl font-black text-maruxa-chocolate">
-                    Fórmula normalizada
-                  </h3>
+                  <div className="min-h-[88px]">
+                    <h3 className="text-xl font-black text-maruxa-chocolate">
+                      Fórmula normalizada
+                    </h3>
 
-                  <p className="mt-1 text-sm font-bold text-maruxa-cafe/70">
-                    Proporción matemática de materias primas a 1,0000.
-                  </p>
+                    <p className="mt-1 text-sm font-bold text-maruxa-cafe/70">
+                      Proporción matemática de materias primas a 1,0000.
+                    </p>
+                  </div>
 
-                  <div className="mt-5 overflow-x-auto rounded-2xl border border-maruxa-crema bg-white">
-                    <table className="w-full text-sm">
+                  <div className="mt-5 overflow-x-auto rounded-2xl border border-maruxa-crema bg-white" role="region" aria-label="Tabla de fórmula normalizada" tabIndex={0}>
+                    <table className="w-full min-w-[710px] table-fixed text-sm">
+                      <colgroup>
+                        <col className="w-[190px]" /><col className="w-[160px]" />
+                        <col className="w-[90px]" /><col />
+                      </colgroup>
                       <thead className="bg-red-700 text-white">
-                        <tr>
+                        <tr className="h-[104px]">
                           <th className="px-4 py-3 text-left">Materia prima</th>
                           <th className="px-4 py-3 text-right">Cantidad normalizada</th>
                           <th className="px-4 py-3 text-center">Unidad</th>
@@ -1358,8 +1369,8 @@ export default function AdminRecetasPage() {
                               : 0;
 
                           return (
-                            <tr key={index} className="border-b last:border-none">
-                              <td className="px-4 py-3 font-bold">
+                            <tr key={index} className="border-b last:border-none hover:bg-maruxa-crema/40 [&_td:not(:first-child)]:whitespace-nowrap">
+                              <td className="break-words px-4 py-3 font-bold">
                                 {item.recurso?.nombre || '-'}
                               </td>
                               <td className="px-4 py-3 text-right">
@@ -1378,7 +1389,7 @@ export default function AdminRecetasPage() {
                           );
                         })}
 
-                        <tr className="bg-maruxa-crema font-black">
+                        <tr className="h-[96px] bg-maruxa-crema font-black">
                           <td className="px-4 py-4">
                             TOTAL FÓRMULA (SOLO MATERIAS PRIMAS)
                           </td>
