@@ -65,6 +65,13 @@ type Permiso = {
   puede_eliminar: boolean;
 };
 
+const accionesPermiso = [
+  { campo: 'puede_ver', etiqueta: 'Ver' },
+  { campo: 'puede_crear', etiqueta: 'Crear' },
+  { campo: 'puede_editar', etiqueta: 'Editar' },
+  { campo: 'puede_eliminar', etiqueta: 'Eliminar' },
+] as const;
+
 const funcionarioInicial = {
   codigo: '',
   nombre_completo: '',
@@ -107,6 +114,10 @@ export default function UsuariosPage() {
   const [correosAcceso, setCorreosAcceso] = useState<Record<string, string | null>>({});
   const [modulos, setModulos] = useState<Modulo[]>([]);
   const [permisos, setPermisos] = useState<Permiso[]>([]);
+  const [cargandoPermisos, setCargandoPermisos] = useState(false);
+  const [errorPermisos, setErrorPermisos] = useState('');
+  const [intentoPermisos, setIntentoPermisos] = useState(0);
+  const [permisosModificados, setPermisosModificados] = useState(false);
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState('');
   const [formFuncionario, setFormFuncionario] = useState(funcionarioInicial);
   const [invitacion, setInvitacion] = useState({
@@ -246,17 +257,29 @@ export default function UsuariosPage() {
   }, [perfil]);
 
   useEffect(() => {
+    let vigente = true;
     async function cargarPermisos() {
       if (!usuarioSeleccionado) {
         setPermisos([]);
+        setCargandoPermisos(false);
         return;
       }
 
-      const { data } = await supabase
+      setPermisos([]);
+      setErrorPermisos('');
+      setCargandoPermisos(true);
+      setPermisosModificados(false);
+      const { data, error } = await supabase
         .from('usuario_permisos')
         .select('modulo_codigo, puede_ver, puede_crear, puede_editar, puede_eliminar')
         .eq('usuario_id', usuarioSeleccionado);
 
+      if (!vigente) return;
+      if (error) {
+        setErrorPermisos('No se pudieron cargar los permisos.');
+        setCargandoPermisos(false);
+        return;
+      }
       setPermisos(
         modulos.map((modulo) => {
           const actual = (data || []).find(
@@ -273,10 +296,25 @@ export default function UsuariosPage() {
           );
         }) as Permiso[]
       );
+      setCargandoPermisos(false);
     }
 
     cargarPermisos();
-  }, [modulos, usuarioSeleccionado]);
+    return () => { vigente = false; };
+  }, [modulos, usuarioSeleccionado, intentoPermisos]);
+
+  function actualizarPermisos(cambiar: (permiso: Permiso) => Permiso) {
+    setPermisos((actuales) => actuales.map(cambiar));
+    setPermisosModificados(true);
+  }
+
+  function seleccionarUsuario(id: string) {
+    if (id === usuarioSeleccionado) return;
+    if (permisosModificados && !window.confirm('Hay cambios de permisos sin guardar. ¿Cambiar de usuario y descartarlos?')) return;
+    setPermisos([]);
+    setCargandoPermisos(true);
+    setUsuarioSeleccionado(id);
+  }
 
   async function crearFuncionario(event: React.FormEvent) {
     event.preventDefault();
@@ -450,7 +488,7 @@ export default function UsuariosPage() {
   }
 
   async function guardarPermisos() {
-    if (!usuarioSeleccionado) return;
+    if (!usuarioSeleccionado || cargandoPermisos || errorPermisos || permisos.length === 0) return;
     setGuardando(true);
 
     const { error } = await supabase.from('usuario_permisos').upsert(
@@ -471,6 +509,7 @@ export default function UsuariosPage() {
         descripcion: 'Permisos de módulos actualizados',
         datosNuevos: permisos,
       });
+      setPermisosModificados(false);
       alert('Permisos guardados.');
     }
     setGuardando(false);
@@ -761,7 +800,8 @@ export default function UsuariosPage() {
                   >
                     <button
                       type="button"
-                      onClick={() => setUsuarioSeleccionado(usuario.id)}
+                      onClick={() => seleccionarUsuario(usuario.id)}
+                      disabled={guardando}
                       className="min-w-0 flex-1 px-3 py-3 text-left"
                     >
                       <p className="truncate font-black">
@@ -796,7 +836,7 @@ export default function UsuariosPage() {
                 </div>
                 <button
                   onClick={guardarPermisos}
-                  disabled={!usuarioSeleccionado || guardando}
+                  disabled={!usuarioSeleccionado || guardando || cargandoPermisos || Boolean(errorPermisos) || permisos.length === 0}
                   className="inline-flex h-9 items-center gap-2 rounded-md bg-[#A51F2B] px-3 text-xs font-black text-white disabled:opacity-40"
                 >
                   <Save className="h-4 w-4" />
@@ -807,17 +847,42 @@ export default function UsuariosPage() {
                 <p className="p-8 text-center font-semibold text-[#4B2818]/55">
                   Selecciona un usuario.
                 </p>
+              ) : cargandoPermisos ? (
+                <p className="p-8 text-center font-semibold text-[#4B2818]/55">Cargando permisos…</p>
+              ) : errorPermisos ? (
+                <div role="alert" className="p-8 text-center font-semibold text-red-700">
+                  <p>{errorPermisos}</p>
+                  <button type="button" onClick={() => setIntentoPermisos((actual) => actual + 1)} className="mt-3 rounded-md border border-red-300 px-3 py-2">Reintentar</button>
+                </div>
               ) : (
+                <>
+                {['administrador', 'superadmin'].includes(usuarios.find((usuario) => usuario.id === usuarioSeleccionado)?.rol || '') && (
+                  <p className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm font-bold text-amber-900">
+                    Este usuario es administrador: puede acceder a todos los módulos aunque estas casillas estén desmarcadas. Para limitar sus accesos necesita un rol que no sea administrador.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2 border-b border-[#4B2818]/10 px-4 py-3 text-sm">
+                  <span className="mr-auto font-bold text-[#4B2818]/75">Cambios para {usuarios.find((usuario) => usuario.id === usuarioSeleccionado)?.nombre_visible || 'el usuario seleccionado'}{permisosModificados ? ' · Sin guardar' : ''}</span>
+                  <button type="button" disabled={guardando || permisos.length === 0} onClick={() => actualizarPermisos((permiso) => ({ ...permiso, puede_ver: true, puede_crear: true, puede_editar: true, puede_eliminar: true }))} className="rounded-md border border-[#A51F2B]/30 bg-white px-3 py-2 text-xs font-black text-[#A51F2B] disabled:opacity-40">Marcar todo (incluye eliminar)</button>
+                  <button type="button" disabled={guardando || permisos.length === 0} onClick={() => actualizarPermisos((permiso) => ({ ...permiso, puede_ver: false, puede_crear: false, puede_editar: false, puede_eliminar: false }))} className="rounded-md border border-[#4B2818]/20 bg-white px-3 py-2 text-xs font-black text-[#4B2818] disabled:opacity-40">Desmarcar todo</button>
+                </div>
+                <p className="px-4 pt-3 text-xs font-semibold text-[#4B2818]/70">Usa los botones de cada columna o fila y luego presiona Guardar. Marcar una fila incluye el permiso para eliminar.</p>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[620px] text-sm">
+                  <table className="w-full min-w-[700px] text-sm">
                     <thead className="border-b border-[#4B2818]/10 text-xs uppercase text-[#4B2818]/60">
                       <tr>
                         <th className="px-4 py-3 text-left">Módulo</th>
-                        {['Ver', 'Crear', 'Editar', 'Eliminar'].map((accion) => (
-                          <th key={accion} className="px-3 py-3 text-center">
-                            {accion}
-                          </th>
-                        ))}
+                        {accionesPermiso.map(({ campo, etiqueta }) => {
+                          const todosMarcados = permisos.length > 0 && permisos.every((permiso) => permiso[campo]);
+                          return (
+                            <th key={campo} scope="col" className="px-3 py-3 text-center">
+                              <span className="block">{etiqueta}</span>
+                              <button type="button" disabled={guardando || permisos.length === 0} onClick={() => actualizarPermisos((permiso) => ({ ...permiso, [campo]: !todosMarcados }))} className="mt-1 rounded px-1 py-1 text-[10px] font-bold normal-case text-[#A51F2B] underline disabled:opacity-40" aria-label={`${todosMarcados ? 'Desmarcar' : 'Marcar'} ${etiqueta} en todos los módulos`}>
+                                {todosMarcados ? 'Quitar todos' : 'Marcar todos'}
+                              </button>
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#4B2818]/10">
@@ -828,33 +893,27 @@ export default function UsuariosPage() {
                         return (
                           <tr key={permiso.modulo_codigo}>
                             <td className="px-4 py-3 font-black text-[#2A1710]">
-                              {modulo?.nombre || permiso.modulo_codigo}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span>{modulo?.nombre || permiso.modulo_codigo}</span>
+                                <button type="button" disabled={guardando} onClick={() => {
+                                  const marcar = !accionesPermiso.every(({ campo }) => permiso[campo]);
+                                  actualizarPermisos((item) => item.modulo_codigo === permiso.modulo_codigo ? { ...item, puede_ver: marcar, puede_crear: marcar, puede_editar: marcar, puede_eliminar: marcar } : item);
+                                }} className="rounded border border-[#4B2818]/20 px-2 py-1 text-[10px] font-bold text-[#A51F2B] disabled:opacity-40" aria-label={`${accionesPermiso.every(({ campo }) => permiso[campo]) ? 'Quitar' : 'Marcar'} todos los permisos de ${modulo?.nombre || permiso.modulo_codigo}`}>
+                                  {accionesPermiso.every(({ campo }) => permiso[campo]) ? 'Quitar fila' : 'Marcar fila'}
+                                </button>
+                              </div>
                             </td>
-                            {(
-                              [
-                                'puede_ver',
-                                'puede_crear',
-                                'puede_editar',
-                                'puede_eliminar',
-                              ] as const
-                            ).map((campo) => (
+                            {accionesPermiso.map(({ campo, etiqueta }) => (
                               <td key={campo} className="px-3 py-3 text-center">
                                 <input
                                   type="checkbox"
                                   checked={permiso[campo]}
-                                  onChange={(event) =>
-                                    setPermisos((actuales) =>
-                                      actuales.map((item) =>
-                                        item.modulo_codigo ===
-                                        permiso.modulo_codigo
-                                          ? {
-                                              ...item,
-                                              [campo]: event.target.checked,
-                                            }
-                                          : item
-                                      )
-                                    )
-                                  }
+                                  disabled={guardando}
+                                  aria-label={`${etiqueta}: ${modulo?.nombre || permiso.modulo_codigo}`}
+                                  onChange={(event) => {
+                                    const marcado = event.target.checked;
+                                    actualizarPermisos((item) => item.modulo_codigo === permiso.modulo_codigo ? { ...item, [campo]: marcado } : item);
+                                  }}
                                 />
                               </td>
                             ))}
@@ -864,6 +923,7 @@ export default function UsuariosPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           </section>
