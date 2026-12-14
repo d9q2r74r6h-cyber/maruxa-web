@@ -25,6 +25,9 @@ import {
   calcularFactorAmasado,
   calcularTurno,
   clasificarRinde,
+  kilosConProductosIncluidos,
+  resumirRindePorTurnos,
+  completarDatosHistoricos,
   type DatosTurno,
 } from '@/lib/planillas/planillas';
 
@@ -115,6 +118,7 @@ type TurnoGuardado = {
   pan_sobra: number;
   cacho: number;
   otroskg: number;
+  reparto: number;
   centeno: number;
   meson: number;
   kilos: number;
@@ -311,42 +315,6 @@ function letraDiaSemana(fecha: string) {
 function esDomingo(fecha: string) {
   const [anio, mes, dia] = fecha.split('-').map(Number);
   return new Date(anio, mes - 1, dia).getDay() === 0;
-}
-
-function kilosConProductosIncluidos(
-  turno: {
-    kilos?: number | null;
-    pan_racion?: number | null;
-    reparto?: number | null;
-    otroskg?: number | null;
-    merma?: number | null;
-    cacho?: number | null;
-    pan_sobra?: number | null;
-  },
-  panSobranteAnterior = 0
-) {
-  const kilosGuardados = Number(turno.kilos || 0);
-  const componentesKilos =
-    Math.abs(Number(turno.pan_racion || 0)) +
-    Math.abs(Number(turno.reparto || 0)) +
-    Math.abs(Number(turno.otroskg || 0)) +
-    Math.abs(Number(turno.merma || 0)) +
-    Math.abs(Number(turno.cacho || 0)) +
-    Math.abs(Number(turno.pan_sobra || 0)) +
-    Math.abs(Number(panSobranteAnterior || 0));
-
-  if (componentesKilos <= 0) return kilosGuardados;
-
-  const kilosCalculados =
-    Number(turno.pan_racion || 0) +
-    Number(turno.reparto || 0) +
-    Number(turno.otroskg || 0) +
-    Number(turno.merma || 0) +
-    Number(turno.cacho || 0) +
-    Number(turno.pan_sobra || 0) -
-    Number(panSobranteAnterior || 0);
-
-  return Number(kilosCalculados.toFixed(2));
 }
 
 function normalizar(texto: string | null | undefined) {
@@ -1006,7 +974,7 @@ export default function AdminPlanillasPage() {
             ? Number(item.pan_racion || 0)
             : 0,
         pan_sobra:
-          orden === 2 || !usaSegundoTurno
+          !tieneTurnos && !usaSegundoTurno
             ? Number(item.pan_sobra || 0)
             : 0,
         cacho:
@@ -1039,15 +1007,7 @@ export default function AdminPlanillasPage() {
           return;
         }
 
-        Object.entries(historico).forEach(([campo, valorHistorico]) => {
-          if (
-            typeof valorHistorico === 'number' &&
-            Number(actual[campo as keyof typeof actual] || 0) === 0 &&
-            valorHistorico !== 0
-          ) {
-            (actual as Record<string, unknown>)[campo] = valorHistorico;
-          }
-        });
+        turnosHistoricos[orden] = completarDatosHistoricos(actual, historico);
       };
 
       if (usaPrimerTurno) {
@@ -1104,25 +1064,17 @@ export default function AdminPlanillasPage() {
             ).toFixed(2)
           )
         : 0;
-      const kilosProducidosDia =
-        kilosDetallesDia > 0
-          ? kilosDetallesDia
-          : turnosDelDia.length > 0
-          ? turnosDelDia.reduce((total, turnoItem) => total + Number(turnoItem.kilos || 0), 0)
-          : Number(item.kilos_producidos || 0);
-      const factorDia =
-        turnosDelDia.length > 0
-          ? turnosDelDia.reduce(
-              (total, turnoItem) =>
-                total +
-                calcularFactorAmasado(
-                  turnoItem.amasado,
-                  turnoItem.masa_ocupa,
-                  turnoItem.masa_queda
-                ),
-              0
-            )
-          : 0;
+      const tieneDetallesPorTurno = [...detallesPorPlanillaTurno.values()].some(
+        (detalle) => detalle.planillaId === String(item.id) && detalle.turno > 0
+      );
+      const usaTurnosParaTotal = tieneTurnos || tieneDetallesPorTurno;
+      const totalTurnos = resumirRindePorTurnos(turnosDelDia.map((turnoItem) => ({
+        kilos: turnoItem.kilos,
+        factor: calcularFactorAmasado(turnoItem.amasado, turnoItem.masa_ocupa, turnoItem.masa_queda),
+      })));
+      const kilosProducidosDia = usaTurnosParaTotal
+        ? totalTurnos.kilos
+        : kilosDetallesDia > 0 ? kilosDetallesDia : Number(item.kilos_producidos || 0);
 
       mensual[item.fecha] = {
         fecha: item.fecha,
@@ -1139,10 +1091,9 @@ export default function AdminPlanillasPage() {
           masa_sobrante: Number(item.masa_sobrante || 0),
           kilos_producidos: kilosProducidosDia,
           kilos_detalles: kilosDetallesDia,
-          rinde_por_saco:
-            factorDia > 0
-              ? Number((kilosProducidosDia / factorDia).toFixed(2))
-              : Number(item.rinde_por_saco || 0),
+          rinde_por_saco: usaTurnosParaTotal && totalTurnos.factorAmasado > 0
+            ? totalTurnos.rinde
+            : Number(item.rinde_por_saco || 0),
           pan_racion: Number(item.pan_racion || 0),
           pan_sobra: Number(item.pan_sobra || 0),
           cacho: Number(item.cacho || 0),
@@ -1182,7 +1133,7 @@ export default function AdminPlanillasPage() {
 
     let { data: turnosData, error: errorTurnos } = await supabase
       .from('planilla_turnos')
-      .select('turno,quintal,amasado,panaderos,masa_ocupa,masa_queda,kilos,rinde,reparto,otroskg,cacho,pan_sobra')
+      .select('turno,quintal,amasado,panaderos,masa_ocupa,masa_queda,pan_racion,kilos,rinde,reparto,otroskg,cacho,pan_sobra')
       .eq('planilla_id', data.id)
       .order('turno', { ascending: true });
 
@@ -1190,7 +1141,7 @@ export default function AdminPlanillasPage() {
       setPanaderosDisponible(false);
       const respuesta = await supabase
         .from('planilla_turnos')
-        .select('turno,quintal,amasado,masa_ocupa,masa_queda,kilos,rinde,reparto,otroskg,cacho,pan_sobra')
+        .select('turno,quintal,amasado,masa_ocupa,masa_queda,pan_racion,kilos,rinde,reparto,otroskg,cacho,pan_sobra')
         .eq('planilla_id', data.id)
         .order('turno', { ascending: true });
       turnosData = (respuesta.data || []).map((item) => ({
@@ -1253,6 +1204,7 @@ export default function AdminPlanillasPage() {
         panaderos: Number(item.panaderos || 0),
         masa_ocupa: Number(item.masa_ocupa || 0),
         masa_queda: Number(item.masa_queda || 0),
+        pan_racion: Number(item.pan_racion || 0),
         kilos: Number(item.kilos || 0),
         rinde: Number(item.rinde || 0),
         reparto: detalleTurno?.reparto ?? Number(item.reparto || 0),
@@ -1283,7 +1235,9 @@ export default function AdminPlanillasPage() {
       const masaOcupa = usaDatosGenerales ? Number(data.masa_ocupada || 0) : 0;
       const masaQueda = usaDatosGenerales ? Number(data.masa_sobrante || 0) : 0;
       const panRacion = usaDatosGenerales ? Number(data.pan_racion || 0) : 0;
-      const panSobra = usaDatosGenerales ? Number(data.pan_sobra || 0) : 0;
+      const panSobra = !turnosData?.length && !usaSegundoTurnoDia
+        ? Number(data.pan_sobra || 0)
+        : 0;
 
       turnosResumen.push({
         turno: numeroTurno,
@@ -1300,6 +1254,7 @@ export default function AdminPlanillasPage() {
         panaderos: 0,
         masa_ocupa: masaOcupa,
         masa_queda: masaQueda,
+        pan_racion: panRacion,
         kilos: 0,
         rinde: 0,
         reparto: detalleTurno.reparto,
@@ -1371,6 +1326,7 @@ export default function AdminPlanillasPage() {
             panaderos: 0,
             masa_ocupa: masaOcupa,
             masa_queda: masaQueda,
+            pan_racion: panRacion,
             kilos: Number(kilos.toFixed(2)),
             rinde: factor > 0 ? Number((kilos / factor).toFixed(2)) : 0,
             reparto: detalleTurno.reparto,
@@ -1404,12 +1360,9 @@ export default function AdminPlanillasPage() {
             ).toFixed(2)
           )
         : 0;
-    const kilosDia =
-      kilosDetallesDia > 0
-        ? kilosDetallesDia
-        : turnosResumen.length > 0
-        ? turnosResumen.reduce((total, item) => total + Number(item.kilos || 0), 0)
-        : Number(data.kilos_producidos || 0);
+    const kilosDia = turnosResumen.length > 0
+      ? turnosResumen.reduce((total, item) => total + Number(item.kilos || 0), 0)
+      : kilosDetallesDia > 0 ? kilosDetallesDia : Number(data.kilos_producidos || 0);
 
     setResumenDia({
       turno: data.turno,
@@ -2680,6 +2633,7 @@ export default function AdminPlanillasPage() {
         pan_sobra,
         cacho,
         otroskg,
+        reparto,
         centeno,
         meson,
         kilos,
@@ -2703,6 +2657,7 @@ export default function AdminPlanillasPage() {
           pan_sobra,
           cacho,
           otroskg,
+          reparto,
           centeno,
           meson,
           kilos,
@@ -2719,11 +2674,28 @@ export default function AdminPlanillasPage() {
 
     if (error) throw error;
 
-    const turnos = ((data || []) as TurnoGuardado[]).map((item, indice, lista) => {
-      const anterior = lista.find(
-        (turnoItem) => Number(turnoItem.turno || 0) === Number(item.turno || 0) - 1
-      );
-      const kilos = kilosConProductosIncluidos(item, Number(anterior?.pan_sobra || 0));
+    const { data: detallesResumen, error: errorDetallesResumen } = await supabase
+      .from('planilla_detalles')
+      .select('producto_id,nombre_producto,kilos_total,merma')
+      .eq('planilla_id', planillaId);
+    if (errorDetallesResumen) throw errorDetallesResumen;
+    const detallesPorTurno = new Map<number, { reparto: number; otroskg: number; merma: number }>();
+    for (const detalle of detallesResumen || []) {
+      const orden = turnoDesdeDetalle(detalle.nombre_producto || '');
+      if (!orden) continue;
+      const acumulado = detallesPorTurno.get(orden) || { reparto: 0, otroskg: 0, merma: 0 };
+      if (normalizar(detalle.nombre_producto || '').startsWith('merma')) acumulado.merma += Number(detalle.merma || 0);
+      else if (detalle.producto_id) acumulado.otroskg += Number(detalle.kilos_total || 0);
+      else acumulado.reparto += Number(detalle.kilos_total || 0);
+      detallesPorTurno.set(orden, acumulado);
+    }
+
+    const turnos = ((data || []) as TurnoGuardado[]).map((item, _indice, lista) => {
+      const anterior = lista.find((turnoItem) => Number(turnoItem.turno || 0) === Number(item.turno || 0) - 1);
+      const detalle = detallesPorTurno.get(Number(item.turno));
+      const kilos = detalle
+        ? kilosConProductosIncluidos({ ...item, ...detalle }, Number(anterior?.pan_sobra || 0))
+        : Number(item.kilos || 0);
       const factor = calcularFactorAmasado(
         Number(item.amasado || 0),
         Number(item.masa_ocupa || 0),
@@ -2754,11 +2726,13 @@ export default function AdminPlanillasPage() {
       (total, item) => total + Number(item.kilos || 0),
       0
     );
-    const factorTotal = turnos.reduce((total, item) => {
-      const rinde = Number(item.rinde || 0);
-      return total + (rinde > 0 ? Number(item.kilos || 0) / rinde : 0);
-    }, 0);
+    const factorTotal = turnos.reduce((total, item) => total + calcularFactorAmasado(
+      Number(item.amasado || 0), Number(item.masa_ocupa || 0), Number(item.masa_queda || 0)
+    ), 0);
     const rindeTotal = factorTotal > 0 ? kilosTotal / factorTotal : 0;
+    const faltaTurnoHistorico =
+      (!primera && (Number(resumenActual?.amasado1 || 0) > 0 || Number(resumenActual?.quintal1 || 0) > 0)) ||
+      (!segunda && (Number(resumenActual?.amasado2 || 0) > 0 || Number(resumenActual?.quintal2 || 0) > 0));
     const textoTurnosActualizado = turnos
       .map(
         (item) =>
@@ -2808,7 +2782,9 @@ export default function AdminPlanillasPage() {
           ),
           Number(resumenActual?.masa_sobrante || 0)
         ),
-        kilos_producidos: Math.max(kilosTotal, Number(resumenActual?.kilos_producidos || 0)),
+        kilos_producidos: faltaTurnoHistorico
+          ? Math.max(kilosTotal, Number(resumenActual?.kilos_producidos || 0))
+          : kilosTotal,
         rinde: Number(rindeTotal.toFixed(2)),
         observaciones: observacionActual || null,
         amasado1: amasado1Resumen,
@@ -2829,13 +2805,9 @@ export default function AdminPlanillasPage() {
           Number(resumenActual?.pan_racion || 0)
         ),
         pan_meson: 0,
-        pan_sobra: Math.max(
-          turnos.reduce(
-            (total, item) => total + Number(item.pan_sobra || 0),
-            0
-          ),
-          Number(resumenActual?.pan_sobra || 0)
-        ),
+        pan_sobra: faltaTurnoHistorico
+          ? Math.max(turnos.reduce((total, item) => total + Number(item.pan_sobra || 0), 0), Number(resumenActual?.pan_sobra || 0))
+          : turnos.reduce((total, item) => total + Number(item.pan_sobra || 0), 0),
         cacho: Math.max(
           turnos.reduce(
             (total, item) => total + Number(item.cacho || 0),
@@ -3353,7 +3325,7 @@ export default function AdminPlanillasPage() {
     };
   }
 
-  function datosMensualesBorrador(borrador: BorradorTurno) {
+  function datosMensualesBorrador(borrador: BorradorTurno, sobranteAnterior = borrador.panSobranteAnterior) {
     const kilosOtrosBorrador = (borrador.otrosTurno || []).reduce(
       (total, item) => total + Number(item.kilos || 0),
       0
@@ -3368,7 +3340,7 @@ export default function AdminPlanillasPage() {
         (borrador.otrosTurno || []).length > 0
           ? kilosOtrosBorrador
           : borrador.turno.merma,
-      panSobranteAnterior: borrador.panSobranteAnterior,
+      panSobranteAnterior: sobranteAnterior,
       repartos: borrador.repartos.map((reparto) => Number(reparto.kilos || 0)),
     };
     const calculoBorrador = calcularTurno(datos);
@@ -3408,6 +3380,20 @@ export default function AdminPlanillasPage() {
     };
   }
 
+  function sobranteTurnoAnteriorVivo(item: ResumenMensualDia, orden: number) {
+    const anterior = orden - 1;
+    if (anterior < 1) return 0;
+    const clave = claveBorrador(item.fecha, anterior);
+    if (item.fecha === fecha && anterior === turnoSeleccionado?.orden && turnoCargadoClave === clave) {
+      return Number(turno.panSobrante || 0);
+    }
+    const borrador = borradoresTurno.current[clave];
+    if (borrador && borradoresEditados.current.has(clave)) {
+      return Number(borrador.turno.panSobrante || 0);
+    }
+    return Number(item.turnos[anterior]?.pan_sobra || 0);
+  }
+
   function turnoMensualVivo(item: ResumenMensualDia, orden: number) {
     const guardado = item.turnos[orden];
     const clave = claveBorrador(item.fecha, orden);
@@ -3419,13 +3405,13 @@ export default function AdminPlanillasPage() {
       esTurnoActual && turnoCargadoClave === claveBorrador(fecha, orden);
 
     if (borrador && borradorEditado && !turnoActualCargado) {
-      return datosMensualesBorrador(borrador);
+      return datosMensualesBorrador(borrador, orden > 1 ? sobranteTurnoAnteriorVivo(item, orden) : borrador.panSobranteAnterior);
     }
 
     if (!turnoActualCargado) {
       const kilosGuardados = kilosConProductosIncluidos(
         guardado || {},
-        item.turnos[orden - 1]?.pan_sobra || 0
+        sobranteTurnoAnteriorVivo(item, orden)
       );
       const factorGuardado = calcularFactorAmasado(
         Number(guardado?.amasado || 0),
@@ -3458,6 +3444,9 @@ export default function AdminPlanillasPage() {
       };
     }
 
+    const calculoMensual = orden > 1
+      ? calcularTurno({ ...datosTurno, panSobranteAnterior: sobranteTurnoAnteriorVivo(item, orden) })
+      : calculo;
     return {
       quintal,
       amasado: turno.amasado,
@@ -3469,8 +3458,8 @@ export default function AdminPlanillasPage() {
       cacho: turno.cacho || 0,
       centeno: turno.centeno || 0,
       meson: turno.meson || 0,
-      kilos: calculo.kilos,
-      rinde: calculo.rinde,
+      kilos: calculoMensual.kilos,
+      rinde: calculoMensual.rinde,
       reparto: kilosRepartos,
       repartos: Object.fromEntries(
         repartos.map((item) => [normalizar(item.nombre), Number(item.kilos || 0)])
@@ -3480,7 +3469,7 @@ export default function AdminPlanillasPage() {
       insumos: Object.fromEntries(
         insumos.map((item) => [normalizar(item.nombre), Number(item.cantidad || 0)])
       ),
-      factor: calculo.factorAmasado,
+      factor: calculoMensual.factorAmasado,
     };
   }
 
@@ -3627,7 +3616,7 @@ export default function AdminPlanillasPage() {
 
   const filasMensuales: FilaMensual[] = [
     { label: 'Quintales vaciados', obtener: (item) => item.planilla.quintal_total, vivo: (item) => totalMensualVivo(item, 'quintal') + totalMensualVivo(item, 'centeno') + totalMensualVivo(item, 'meson'), decimales: 2 },
-    { label: 'KILOS', obtener: (item) => item.planilla.kilos_detalles || item.planilla.kilos_producidos, vivo: (item) => totalMensualVivo(item, 'kilos'), decimales: 2 },
+    { label: 'KILOS', obtener: (item) => item.planilla.kilos_producidos, vivo: (item) => totalMensualVivo(item, 'kilos'), decimales: 2 },
     { label: 'RINDE', obtener: (item) => item.planilla.rinde_por_saco, vivo: (item) => totalMensualVivo(item, 'factor') > 0 ? totalMensualVivo(item, 'kilos') / totalMensualVivo(item, 'factor') : 0, decimales: 2 },
     {
       label: 'Total amasado',
@@ -3659,7 +3648,7 @@ export default function AdminPlanillasPage() {
     { label: 'Masa 2da', obtener: (item) => valorTurnoMensual(item, 2, 'masa_ocupa', item.planilla.masa_ocupada) - valorTurnoMensual(item, 2, 'masa_queda', item.planilla.masa_sobrante), vivo: (item) => turnoMensualVivo(item, 2).masa_ocupa - turnoMensualVivo(item, 2).masa_queda, decimales: 2 },
     { label: 'Kilos 1ra', obtener: (item) => valorTurnoMensual(item, 1, 'kilos'), vivo: (item) => turnoMensualVivo(item, 1).kilos, decimales: 2 },
     { label: 'Kilos 2da', obtener: (item) => valorTurnoMensual(item, 2, 'kilos'), vivo: (item) => turnoMensualVivo(item, 2).kilos, decimales: 2 },
-    { label: 'Total kilos', obtener: (item) => item.planilla.kilos_detalles || item.planilla.kilos_producidos, vivo: (item) => totalMensualVivo(item, 'kilos'), decimales: 2 },
+    { label: 'Total kilos', obtener: (item) => item.planilla.kilos_producidos, vivo: (item) => totalMensualVivo(item, 'kilos'), decimales: 2 },
     { label: 'Rinde 1ra', obtener: (item) => valorTurnoMensual(item, 1, 'rinde'), vivo: (item) => turnoMensualVivo(item, 1).rinde, decimales: 2 },
     { label: 'Rinde 2da', obtener: (item) => valorTurnoMensual(item, 2, 'rinde'), vivo: (item) => turnoMensualVivo(item, 2).rinde, decimales: 2 },
     { label: 'Total panaderos', obtener: (item) => valorTurnoMensual(item, 1, 'panaderos') + valorTurnoMensual(item, 2, 'panaderos'), vivo: (item) => totalMensualVivo(item, 'panaderos'), decimales: 0 },

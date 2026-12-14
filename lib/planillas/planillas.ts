@@ -24,6 +24,39 @@ function n(valor: number | undefined) {
   return Number.isFinite(numero) ? numero : 0;
 }
 
+/** Un cero guardado en el turno es un valor real, no un dato histórico faltante. */
+export function completarDatosHistoricos<T extends object>(actual: T, historico: T): T {
+  const resultado = { ...actual } as Record<string, unknown>;
+  Object.entries(historico).forEach(([campo, valor]) => {
+    if (campo !== 'pan_sobra' && typeof valor === 'number' && Number(resultado[campo] || 0) === 0 && valor !== 0) {
+      resultado[campo] = valor;
+    }
+  });
+  return resultado as T;
+}
+
+export function kilosConProductosIncluidos(
+  turno: {
+    kilos?: number | null;
+    pan_racion?: number | null;
+    reparto?: number | null;
+    otroskg?: number | null;
+    merma?: number | null;
+    cacho?: number | null;
+    pan_sobra?: number | null;
+  },
+  panSobranteAnterior = 0
+) {
+  const kilosGuardados = Number(turno.kilos || 0);
+  const componentes = [turno.pan_racion, turno.reparto, turno.otroskg, turno.merma, turno.cacho, turno.pan_sobra, panSobranteAnterior];
+  if (componentes.reduce<number>((total, valor) => total + Math.abs(Number(valor || 0)), 0) <= 0) return kilosGuardados;
+  return Number((
+    Number(turno.pan_racion || 0) + Number(turno.reparto || 0) + Number(turno.otroskg || 0) +
+    Number(turno.merma || 0) + Number(turno.cacho || 0) + Number(turno.pan_sobra || 0) -
+    Number(panSobranteAnterior || 0)
+  ).toFixed(2));
+}
+
 export function ajusteDeMasa(masaOcupa: number, masaQueda: number) {
   return Number(
     ((((n(masaOcupa) - n(masaQueda)) / 100) / 3) * 2).toFixed(2)
@@ -61,6 +94,13 @@ function resultado(kilos: number, factorAmasado: number) {
   };
 }
 
+/** El rinde del día usa los mismos kilos y sacos ajustados de cada turno. */
+export function resumirRindePorTurnos(turnos: { kilos: number; factor: number }[]) {
+  const kilos = turnos.reduce((total, turno) => total + n(turno.kilos), 0);
+  const factor = turnos.reduce((total, turno) => total + n(turno.factor), 0);
+  return resultado(kilos, factor);
+}
+
 export function calcularTurno(turno: DatosTurno) {
   const kilosRepartos =
     turno.repartos?.reduce((total, valor) => total + n(valor), 0) || 0;
@@ -91,7 +131,7 @@ export function calcularPlanillaRinde(datos: DatosPlanillaRinde) {
     repartosPrimera +
     n(datos.primera.merma) +
     n(datos.primera.cacho) +
-    n(datos.primera.panSobrante);
+    n(datos.panSobrante);
   const kilosSegunda =
     n(datos.segunda.panRacion) -
     n(datos.panSobrante) +
@@ -118,14 +158,10 @@ export function calcularPlanillaRinde(datos: DatosPlanillaRinde) {
     )
   );
 
-  const amasadoTotal = n(datos.primera.amasado) + n(datos.segunda.amasado);
-  const masaOcupaTotal =
-    n(datos.primera.masaOcupa) + n(datos.segunda.masaOcupa);
-  const masaQuedaTotal =
-    n(datos.primera.masaQueda) + n(datos.segunda.masaQueda);
   const total = resultado(
     kilosPrimera + kilosSegunda,
-    calcularFactorAmasado(amasadoTotal, masaOcupaTotal, masaQuedaTotal)
+    calcularFactorAmasado(datos.primera.amasado, datos.primera.masaOcupa, datos.primera.masaQueda) +
+      calcularFactorAmasado(datos.segunda.amasado, datos.segunda.masaOcupa, datos.segunda.masaQueda)
   );
 
   return { primera, segunda, total };
