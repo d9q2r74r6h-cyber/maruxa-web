@@ -75,7 +75,7 @@ const grupos: {
       { label: 'Productos por proveedor', href: '/admin/informes/productos-proveedor', modulo: 'compras' },
       { label: 'Rendimiento de vehículos', href: '/admin/informes/rendimiento-vehiculos', modulo: 'rendimiento_vehiculos' },
       { label: 'Combustible de hornos', href: '/admin/informes/combustible-hornos', modulo: 'combustible_hornos' },
-      { label: 'Costos', future: true },
+      { label: 'Costos y crecimiento', href: '/admin/informes/analisis-costos', modulo: 'usuarios' },
       { label: 'Rentabilidad', future: true },
       { label: 'Stock crítico', href: '/admin/informes/stock-critico', modulo: 'productos' },
       { label: 'Ventas FEPAN', href: '/admin/informes/ventas-fepan', modulo: 'usuarios' },
