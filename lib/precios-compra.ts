@@ -1,3 +1,9 @@
+/** El importe anterior no debe computarse mientras la cantidad no sea válida. */
+export function totalLineaCompra(cantidad: number, costoUnitario: number, totalIngresado: number) {
+  if (!Number.isFinite(cantidad) || cantidad <= 0) return 0;
+  return totalIngresado > 0 ? totalIngresado : cantidad * costoUnitario;
+}
+
 export function costoUnitarioPorPresentacion(
   total: number,
   cantidad: number,

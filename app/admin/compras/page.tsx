@@ -10,7 +10,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
 import { separarUnidadesCaja } from '@/lib/nombre-producto-publico';
-import { costoUnitarioPorPresentacion, precioVentaDesdeMargen } from '@/lib/precios-compra';
+import { costoUnitarioPorPresentacion, precioVentaDesdeMargen, totalLineaCompra } from '@/lib/precios-compra';
 import {
   porcentajeVariacionCosto,
   UMBRAL_ALERTA_VARIACION_COSTO,
@@ -243,11 +243,7 @@ function entero(valor: number) {
 }
 
 function totalBaseItem(item: ItemCompra) {
-  const totalManual = numero(item.costo_total);
-
-  if (totalManual > 0) return totalManual;
-
-  return numero(item.cantidad) * numero(item.costo_unitario);
+  return totalLineaCompra(numero(item.cantidad), numero(item.costo_unitario), numero(item.costo_total));
 }
 
 function totalFinalItem(item: ItemCompra) {
@@ -2561,6 +2557,15 @@ export default function AdminComprasPage() {
     let productosTrabajo = [...productos];
     const nuevosPendientes = itemsTrabajo.filter((item) => item.nuevo_producto);
 
+    const lineaSinCantidad = itemsTrabajo.find((item) =>
+      (item.producto_id || item.nuevo_producto || item.busqueda_producto.trim()) &&
+      (!Number.isFinite(numero(item.cantidad)) || numero(item.cantidad) <= 0)
+    );
+    if (lineaSinCantidad && !productoDesdeInforme) {
+      alert(`Ingresa una cantidad mayor que cero para ${lineaSinCantidad.busqueda_producto || 'el producto'}, o elimina la línea antes de registrar la factura.`);
+      return;
+    }
+
     const unidadesCajaInvalidas = itemsTrabajo.some(
       (item) =>
         item.undxcaja &&
@@ -3385,13 +3390,24 @@ export default function AdminComprasPage() {
 
             <div className="mt-6 rounded-[28px] bg-maruxa-crema p-5">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <h3 className="text-xl font-black text-maruxa-chocolate">
-                  Detalle de la factura
-                </h3>
+                <div>
+                  <h3 className="text-xl font-black text-maruxa-chocolate">Detalle de la factura</h3>
+                  <p className="mt-1 text-xs font-semibold text-maruxa-cafe/65">Revisa la cantidad, el costo y el precio de venta de cada producto.</p>
+                </div>
+                {items.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={aplicarMargenPrimeroATodos}
+                    disabled={!items[0]?.margen_porcentaje?.trim() || guardando}
+                    className="w-fit rounded-xl border border-maruxa-rojo/25 bg-white px-4 py-2 text-xs font-black text-maruxa-rojo hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Aplicar primer margen a todos
+                  </button>
+                )}
               </div>
 
               <div className="mt-4 grid gap-3">
-              <div className="grid w-fit grid-cols-[160px_105px_90px_65px_65px_75px_90px_65px_60px_70px_60px_80px_70px] items-center gap-2 rounded-t-xl bg-[#4B2818] px-3 py-2">
+              <div className="hidden w-full grid-cols-[minmax(160px,1fr)_105px_90px_65px_65px_75px_90px_65px_60px_70px_60px_80px_70px] items-center gap-2 rounded-xl bg-[#4B2818] px-3 py-3 2xl:grid">
                 {['Producto', 'Familia', 'Tipo', 'Cant.', 'Unid./caja', 'Compra', 'Costo', 'Neto', 'IVA', 'Total', 'Margen', 'P. venta', 'Acción'].map((titulo) => (
                   <span key={titulo} className="min-w-0 text-[9px] font-black uppercase tracking-wide text-white">
                     {titulo}
@@ -3763,13 +3779,13 @@ export default function AdminComprasPage() {
                     <div
                       key={index}
                       style={{ order: index }}
-                      className={`relative grid gap-2 rounded-2xl border border-maruxa-cafe/10 bg-white p-3 shadow-sm xl:rounded-none xl:border-x-0 xl:border-t-0 xl:shadow-none xl:[&>div>input]:h-10 xl:[&>div.grid>div.flex]:h-10 xl:[&>label>input]:h-10 xl:[&>label>select]:h-10 xl:[&>button]:h-10 xl:[&>div>span:first-child]:hidden xl:[&>label>span:first-child]:hidden xl:[&>label>span:last-child]:hidden ${
+                      className={`relative grid gap-2 rounded-2xl border border-maruxa-cafe/10 bg-white p-3 shadow-sm 2xl:items-start 2xl:[&>div>input]:h-10 2xl:[&>div.grid>div.flex]:h-10 2xl:[&>label>input]:h-10 2xl:[&>label>select]:h-10 2xl:[&>button]:h-10 2xl:[&>div>span:first-child]:hidden 2xl:[&>div>label>span:first-child]:hidden 2xl:[&>label>span:first-child]:hidden ${
                         mostrarDetalle
-                          ? 'md:grid-cols-2 xl:w-fit xl:grid-cols-[160px_105px_90px_65px_65px_75px_90px_65px_60px_70px_60px_80px_70px]'
+                          ? 'md:grid-cols-2 2xl:w-full 2xl:grid-cols-[minmax(160px,1fr)_105px_90px_65px_65px_75px_90px_65px_60px_70px_60px_80px_70px]'
                           : 'grid-cols-[minmax(0,1fr)_auto] items-end'
                       }`}
                     >
-                      <div className={`relative z-20 grid min-w-0 gap-1 ${mostrarDetalle ? 'md:col-span-2 xl:col-span-1' : ''}`}>
+                      <div className={`relative z-20 grid min-w-0 gap-1 ${mostrarDetalle ? 'md:col-span-2 2xl:col-span-1' : ''}`}>
                         <span className="flex min-h-4 items-end text-[10px] font-black uppercase leading-tight tracking-wide text-maruxa-cafe/60">
                           Producto
                         </span>
@@ -3900,7 +3916,7 @@ export default function AdminComprasPage() {
                               <option key={familia.id} value={familia.id}>{familia.nombre}</option>
                             ))}
                           </select>
-                          <span role="status" className="text-[10px] font-semibold text-maruxa-cafe/65">
+                          <span role="status" className="text-[10px] font-semibold text-maruxa-cafe/65 2xl:hidden">
                             {producto
                               ? guardandoFamiliaId === producto.id
                                 ? 'Guardando familia…'
@@ -3930,7 +3946,7 @@ export default function AdminComprasPage() {
                             <option value="envase">Insumo</option>
                             <option value="ingrediente">Materia prima</option>
                           </select>
-                          <span className="text-[10px] font-semibold text-maruxa-cafe/55">
+                          <span className="text-[10px] font-semibold text-maruxa-cafe/55 2xl:hidden">
                             Nuevo.
                           </span>
                         </label>
@@ -3957,6 +3973,7 @@ export default function AdminComprasPage() {
                         </span>
                         <input
                           type="number"
+                          aria-label={`Cantidad de ${producto?.nombre || item.busqueda_producto}`}
                           min="0.001"
                           step="0.001"
                           value={item.cantidad}
@@ -3964,9 +3981,12 @@ export default function AdminComprasPage() {
                           placeholder="0"
                           className="w-full min-w-0 rounded-lg border px-2 py-1 text-right text-xs font-black text-maruxa-chocolate"
                         />
-                        <span className="text-[10px] font-semibold text-maruxa-cafe/55">
+                        <span className="text-[10px] font-semibold text-maruxa-cafe/55 2xl:hidden">
                           Stock.
                         </span>
+                        {(item.producto_id || item.nuevo_producto) && numero(item.cantidad) <= 0 && (
+                          <span role="alert" className="text-[10px] font-bold text-red-700">Ingresa una cantidad mayor que cero.</span>
+                        )}
                       </label>
 
                       <label className={mostrarDetalle ? 'grid min-w-0 gap-1' : 'hidden'}>
@@ -3975,6 +3995,7 @@ export default function AdminComprasPage() {
                         </span>
                         <input
                           type="number"
+                          aria-label={`Unidades por caja de ${producto?.nombre || item.busqueda_producto}`}
                           min="1"
                           step="1"
                           value={item.undxcaja ?? String(producto?.undxcaja || '')}
@@ -3991,6 +4012,7 @@ export default function AdminComprasPage() {
                           Compra
                         </span>
                         <select
+                          aria-label={`Presentación de compra de ${producto?.nombre || item.busqueda_producto}`}
                           value={item.unidad_compra || 'unidad'}
                           onChange={(e) =>
                             actualizarItem(index, 'unidad_compra', e.target.value)
@@ -4000,7 +4022,7 @@ export default function AdminComprasPage() {
                           <option value="unidad">Unidad</option>
                           <option value="caja" disabled={unidadesCajaVista <= 1}>Caja</option>
                         </select>
-                        <span className="text-[10px] font-semibold text-maruxa-cafe/55">
+                        <span className="text-[10px] font-semibold text-maruxa-cafe/55 2xl:hidden">
                           {item.unidad_compra === 'caja' && unidadesCajaVista > 1
                             ? `${cantidadInventario(item).toLocaleString('es-CL')} un. · ${dinero(costoUnitarioEfectivo(item))} ${precioIvaIncluido ? 'bruto' : 'neto'}/un.`
                             : unidadesCajaVista > 1
@@ -4019,6 +4041,7 @@ export default function AdminComprasPage() {
                             inputsCosto.current[index] = elemento;
                           }}
                           type="text"
+                          aria-label={`Costo de compra de ${producto?.nombre || item.busqueda_producto}`}
                           inputMode="numeric"
                           value={entradaPeso(item.costo_unitario)}
                           onChange={(e) =>
@@ -4074,6 +4097,7 @@ export default function AdminComprasPage() {
                             inputsMargen.current[index] = elemento;
                           }}
                           type="text"
+                          aria-label={`Margen de ${producto?.nombre || item.busqueda_producto}`}
                           inputMode="decimal"
                           value={entradaPorcentaje(item.margen_porcentaje)}
                           onChange={(e) =>
@@ -4090,17 +4114,6 @@ export default function AdminComprasPage() {
                           className="w-full min-w-0 rounded-lg border px-2 py-1 text-right text-xs font-bold"
                         />
                         </label>
-                        {index === 0 && items.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={aplicarMargenPrimeroATodos}
-                            disabled={!item.margen_porcentaje.trim() || guardando}
-                            title="Copia el porcentaje a las demás líneas y recalcula los precios usando el tipo de margen de cada producto."
-                            className="text-left text-[10px] font-bold leading-tight text-maruxa-rojo underline disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Aplicar a todos
-                          </button>
-                        )}
                       </div>
 
                       <label className={mostrarDetalle ? 'grid min-w-0 gap-1' : 'hidden'}>
@@ -4112,6 +4125,7 @@ export default function AdminComprasPage() {
                             inputsPrecio.current[index] = elemento;
                           }}
                           type="text"
+                          aria-label={`Precio de venta de ${producto?.nombre || item.busqueda_producto}`}
                           inputMode="numeric"
                           value={entradaPeso(item.precio_venta)}
                           onChange={(e) =>
@@ -4129,8 +4143,16 @@ export default function AdminComprasPage() {
                         />
                       </label>
 
+                      <button
+                        type="button"
+                        onClick={() => eliminarItem(index)}
+                        className="min-h-10 self-end justify-self-stretch rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-black text-red-700 hover:bg-red-100 2xl:self-start"
+                      >
+                        Eliminar
+                      </button>
+
                       {producto && (
-                        <section className="rounded-2xl border-2 border-maruxa-rojo/20 bg-[#FFF8ED] p-4 md:col-span-2 xl:col-span-12">
+                        <section className="rounded-xl border border-maruxa-rojo/15 bg-[#FFF8ED] p-4 md:col-span-2 2xl:col-span-full">
                           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-maruxa-rojo/15 pb-3">
                             <div>
                               <p className="text-[11px] font-black uppercase tracking-[.2em] text-maruxa-rojo">
@@ -4160,7 +4182,7 @@ export default function AdminComprasPage() {
                             </p>
                           ) : (
                             <div className="mt-3 overflow-x-auto">
-                              <table className="w-full min-w-[760px] table-fixed text-[11px] sm:min-w-full">
+                              <table className="w-full min-w-[950px] table-fixed text-xs">
                                 <colgroup>
                                   <col className="w-[10%]" />
                                   <col className="w-[18%]" />
@@ -4174,7 +4196,7 @@ export default function AdminComprasPage() {
                                   <col className="w-[12%]" />
                                 </colgroup>
                                 <thead>
-                                  <tr className="text-left text-[9px] font-black uppercase tracking-normal text-maruxa-cafe/60 sm:text-[10px]">
+                                  <tr className="text-left text-[10px] font-black uppercase tracking-normal text-maruxa-cafe/60">
                                     <th className="px-1.5 py-2">Fecha</th>
                                     <th className="px-1.5 py-2">Producto</th>
                                     <th className="px-1.5 py-2 text-right">Unid./caja</th>
@@ -4543,16 +4565,8 @@ export default function AdminComprasPage() {
                         </section>
                       )}
 
-                        <button
-                          type="button"
-                          onClick={() => eliminarItem(index)}
-                          className="self-end justify-self-stretch rounded-xl border border-red-300 bg-red-50 px-3 py-0 text-xs font-black text-red-700"
-                        >
-                          Eliminar
-                        </button>
-
                       {producto && productoEditandoId === producto.id && (
-                        <div className="grid gap-4 rounded-2xl border border-red-100 bg-red-50/60 p-4 md:col-span-2 xl:col-span-12">
+                        <div className="grid gap-4 rounded-2xl border border-red-100 bg-red-50/60 p-4 md:col-span-2 2xl:col-span-full">
                           <div className="grid gap-3 md:grid-cols-12">
                             <label className="grid gap-1 md:col-span-2">
                               <span className="text-[11px] font-black uppercase text-maruxa-cafe/60">
