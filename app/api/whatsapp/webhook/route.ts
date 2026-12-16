@@ -220,12 +220,9 @@ async function responderPedidoWhatsApp(
 
 async function enviarPlantillaNotificacionWhatsApp(
   destino: string,
-  mensaje: string,
-  phoneNumberIdPreferido?: string | null
+  mensaje: string
 ): Promise<ResultadoEnvioWhatsApp> {
-  const phoneNumberId =
-    phoneNumberIdPreferido || process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const canal = obtenerCanalWhatsapp(phoneNumberId);
+  const canal = obtenerCanalWhatsapp();
   const telefonoDestino = destino.replace(/\D/g, '');
   const mensajePlantilla = mensaje
     .replace(/[\r\n\t]+/g, ' ')
@@ -243,7 +240,7 @@ async function enviarPlantillaNotificacionWhatsApp(
       ? process.env.WHATSAPP_360DIALOG_NOTIFICATION_TEMPLATE_LANGUAGE
       : null) ||
     process.env.WHATSAPP_NOTIFICATION_TEMPLATE_LANGUAGE ||
-    'en_US';
+    'es_CL';
 
   if (
     !canal ||
@@ -413,7 +410,6 @@ async function avisarAdministradores(
     nombre: string;
     resumen: string;
     pedidoId?: string | number | null;
-    phoneNumberId?: string | null;
   }
 ) {
   const { data: perfiles } = await admin
@@ -448,8 +444,7 @@ async function avisarAdministradores(
         tareas.push(
           enviarPlantillaNotificacionWhatsApp(
             perfil.notificacion_whatsapp,
-            texto,
-            datos.phoneNumberId
+            texto
           ).then(async (resultado) => {
             if (resultado.messageId) {
               const { error: errorRegistro } = await admin
@@ -1237,7 +1232,6 @@ export async function POST(request: Request) {
           nombre: nombreCliente,
           resumen: `Pedido recibido por $${Number(total || 0).toLocaleString('es-CL')}.`,
           pedidoId: pedido.id,
-          phoneNumberId: valor.metadata?.phone_number_id,
         });
 
         if (eventoPedido?.id && erroresAviso.length > 0) {

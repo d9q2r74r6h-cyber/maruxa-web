@@ -154,7 +154,7 @@ async function enviarPlantillaNotificacionWhatsApp(
     process.env.WHATSAPP_NOTIFICATION_TEMPLATE_NAME ||
     'aviso_nuevo_mensaje_admin';
   const languageCode =
-    process.env.WHATSAPP_NOTIFICATION_TEMPLATE_LANGUAGE || 'en_US';
+    process.env.WHATSAPP_NOTIFICATION_TEMPLATE_LANGUAGE || 'es_CL';
 
   if (
     !canal ||

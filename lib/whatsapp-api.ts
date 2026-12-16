@@ -28,8 +28,17 @@ export async function resolverPlantillaWhatsapp(
     return { nombre, idioma: idiomaPredeterminado, encontrada: true };
   }
 
-  const wabaId =
-    process.env.WHATSAPP_ORDERS_BUSINESS_ACCOUNT_ID || '1640388854109907';
+  const idPrincipal = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const idPedidos = process.env.WHATSAPP_ORDERS_PHONE_NUMBER_ID?.trim();
+  const idSecundario = process.env.WHATSAPP_SECONDARY_PHONE_NUMBER_ID?.trim();
+  const wabaId = canal.phoneNumberId === idPrincipal
+    ? process.env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim() || '1401744418671584'
+    : canal.phoneNumberId === idPedidos || canal.phoneNumberId === idSecundario
+      ? process.env.WHATSAPP_ORDERS_BUSINESS_ACCOUNT_ID?.trim() || '1640388854109907'
+      : null;
+  if (!wabaId) {
+    return { nombre, idioma: idiomaPredeterminado, encontrada: null };
+  }
   const parametros = new URLSearchParams({
     fields: 'name,status,language',
     name: nombre,
