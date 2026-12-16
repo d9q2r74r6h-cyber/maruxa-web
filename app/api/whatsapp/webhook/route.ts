@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { Resend } from 'resend';
 import {
+  obtenerCanalPedidosWhatsapp,
   obtenerCanalWhatsapp,
   obtenerCanalesWhatsapp,
 } from '@/lib/whatsapp-canales';
@@ -317,12 +318,9 @@ async function enviarPlantillaPedidoTrabajador(
     observaciones?: string | null;
     direccion?: string | null;
     repartidor?: string | null;
-  },
-  phoneNumberIdPreferido?: string | null
+  }
 ): Promise<ResultadoEnvioWhatsApp> {
-  const canal = obtenerCanalWhatsapp(
-    phoneNumberIdPreferido || process.env.WHATSAPP_PHONE_NUMBER_ID
-  );
+  const canal = obtenerCanalPedidosWhatsapp();
   const telefonoDestino = destino.replace(/\D/g, '');
   if (!canal || !telefonoDestino) {
     return {
@@ -518,8 +516,7 @@ async function avisarResponsablesPedido(
     observaciones?: string | null;
     direccion?: string | null;
     repartidor?: string | null;
-  },
-  phoneNumberId?: string | null
+  }
 ) {
   const { data: funcionarios, error } = await admin
     .from('funcionarios')
@@ -568,8 +565,7 @@ async function avisarResponsablesPedido(
         ? await enviarPlantillaPedidoTrabajador(
             telefono,
             nombreCompleto,
-            pedido,
-            phoneNumberId
+            pedido
           )
         : { error: null, messageId: null, respuesta: null };
 
@@ -1197,8 +1193,7 @@ export async function POST(request: Request) {
                 observaciones: es2447 ? `${observacionesPedido} Nombre y retiro pendientes de completar por el cliente.` : observacionesPedido,
                 direccion: direccionCliente,
                 repartidor: repartidorCliente,
-              },
-              valor.metadata?.phone_number_id
+              }
             )
           : [];
 
