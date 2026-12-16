@@ -15,7 +15,7 @@ type EmbeddedSignupData = {
 
 type EmbeddedSignupEvent = {
   type?: string;
-  event?: 'FINISH' | 'CANCEL' | 'ERROR';
+  event?: 'FINISH' | 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' | 'CANCEL' | 'ERROR';
   data?: EmbeddedSignupData & {
     error_message?: string;
     current_step?: string;
@@ -38,8 +38,7 @@ declare global {
 export default function WhatsappCoexistencia() {
   const [sdkListo, setSdkListo] = useState(false);
   const [conectando, setConectando] = useState(false);
-  const [estadoConexion, setEstadoConexion] = useState<'cargando' | 'conectado' | 'desconectado'>('cargando');
-  const [telefonoConectado, setTelefonoConectado] = useState<string | null>(null);
+  const [acceso, setAcceso] = useState<'cargando' | 'permitido' | 'denegado'>('cargando');
   const [resultado, setResultado] = useState<{
     phoneNumberId?: string | null;
     telefono?: string | null;
@@ -53,7 +52,7 @@ export default function WhatsappCoexistencia() {
     async function consultarConexion() {
       const { data: sesion } = await supabase.auth.getSession();
       if (!sesion.session) {
-        if (activo) setEstadoConexion('desconectado');
+        if (activo) setAcceso('denegado');
         return;
       }
       try {
@@ -64,10 +63,12 @@ export default function WhatsappCoexistencia() {
         const datos = await respuesta.json().catch(() => ({}));
         if (!respuesta.ok) throw new Error(datos.error || 'No se pudo consultar la conexión.');
         if (!activo) return;
-        setEstadoConexion(datos.conectado ? 'conectado' : 'desconectado');
-        setTelefonoConectado(datos.telefono || null);
-      } catch {
-        if (activo) setEstadoConexion('desconectado');
+        setAcceso('permitido');
+      } catch (error) {
+        if (activo) {
+          setAcceso('denegado');
+          setErrorMeta(error instanceof Error ? error.message : 'No se pudo comprobar el acceso.');
+        }
       }
     }
     void consultarConexion();
@@ -92,7 +93,7 @@ export default function WhatsappCoexistencia() {
       }
 
       if (typeof datos === 'string' || datos?.type !== 'WA_EMBEDDED_SIGNUP') return;
-      if (datos?.event === 'FINISH') {
+      if (datos?.event === 'FINISH' || datos?.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
         datosSignupRef.current = datos.data || {};
       }
       if (datos?.event === 'ERROR') {
@@ -131,6 +132,7 @@ export default function WhatsappCoexistencia() {
       script.defer = true;
       script.crossOrigin = 'anonymous';
       script.src = 'https://connect.facebook.net/es_LA/sdk.js';
+      script.onerror = () => setErrorMeta('No se pudo cargar Meta. Revisa la conexión y vuelve a abrir esta sección.');
       document.body.appendChild(script);
     }
 
@@ -159,9 +161,7 @@ export default function WhatsappCoexistencia() {
     if (!respuesta.ok) throw new Error(datos.error || 'No se pudo completar la conexion.');
 
     setResultado(datos);
-    setEstadoConexion('conectado');
-    setTelefonoConectado(datos.telefono || null);
-    toast.success('5041 autorizado y suscrito al webhook.');
+    toast.success('Autorización recibida. Revisa los pasos pendientes antes de usar el canal.');
   }
 
   function conectar() {
@@ -187,8 +187,20 @@ export default function WhatsappCoexistencia() {
           return;
         }
 
-        intercambiarCodigo(code)
-          .catch((error) => toast.error(error.message))
+        const esperarDatos = async () => {
+          for (let intento = 0; intento < 20 && !datosSignupRef.current.waba_id; intento++) {
+            await new Promise((resolve) => window.setTimeout(resolve, 200));
+          }
+          if (!datosSignupRef.current.waba_id) {
+            throw new Error('Meta no entregó la cuenta de WhatsApp. Revisa el estado de la conexión antes de volver a intentarlo.');
+          }
+          await intercambiarCodigo(code);
+        };
+        esperarDatos()
+          .catch((error) => {
+            setErrorMeta(error.message);
+            toast.error(error.message);
+          })
           .finally(() => setConectando(false));
       },
       {
@@ -197,6 +209,7 @@ export default function WhatsappCoexistencia() {
         override_default_response_type: true,
         extras: {
           setup: {},
+          version: 'v4',
           featureType: 'whatsapp_business_app_onboarding',
           sessionInfoVersion: '3',
         },
@@ -210,19 +223,16 @@ export default function WhatsappCoexistencia() {
         <div>
           <p className="text-sm font-black text-maruxa-chocolate">Automatizar WhatsApp 5041</p>
           <p className="mt-1 text-xs font-bold text-maruxa-cafe/65">
-            Autoriza coexistencia sin desconectar la aplicacion WhatsApp Business del telefono.
+            Inicia la conexión en Meta para obtener el QR y seguir usando WhatsApp Business en el teléfono.
           </p>
         </div>
-        {estadoConexion === 'cargando' ? (
+        {acceso === 'cargando' ? (
           <span className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-slate-100 px-4 text-xs font-black text-slate-600">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Comprobando conexión…
+            Comprobando acceso…
           </span>
-        ) : estadoConexion === 'conectado' ? (
-          <span className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-emerald-100 px-4 text-xs font-black text-emerald-800">
-            <Link2 className="h-4 w-4" />
-            {telefonoConectado || 'WhatsApp 5041'} conectado
-          </span>
+        ) : acceso === 'denegado' ? (
+          <span className="text-xs font-bold text-amber-800">No se pudo verificar el acceso de administrador.</span>
         ) : (
           <button
             type="button"
@@ -231,14 +241,13 @@ export default function WhatsappCoexistencia() {
             className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#A51F2B] px-4 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {conectando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-            {conectando ? 'Conectando...' : 'Conectar 5041 a la web'}
+            {conectando ? 'Abriendo Meta...' : 'Obtener QR para 5041'}
           </button>
         )}
       </div>
       {resultado && (
         <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
-          Meta autorizo {resultado.telefono || 'el 5041'} (Phone Number ID{' '}
-          {resultado.phoneNumberId || 'pendiente'}). Falta activar las variables del canal secundario.
+          Meta recibió la autorización para {resultado.telefono || 'el número'}. La conexión y la configuración del canal aún deben verificarse antes de enviar mensajes.
         </p>
       )}
       {errorMeta && (

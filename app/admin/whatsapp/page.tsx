@@ -19,6 +19,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
 import { claveTelefono, formatearTelefonoChile } from '@/lib/telefonos';
+import WhatsappCoexistencia from '@/components/WhatsappCoexistencia';
 
 type WhatsappEvento = {
   id: string;
@@ -330,6 +331,7 @@ export default function AdminWhatsappPage() {
     envios: BitacoraEnvio[];
   } | null>(null);
   const [fechaBitacora, setFechaBitacora] = useState('');
+  const [mostrarConexion5041, setMostrarConexion5041] = useState(false);
   const finalMensajesRef = useRef<HTMLDivElement | null>(null);
   const ultimoEventoNotificadoRef = useRef<string | null>(null);
   const cargaInicialRef = useRef(true);
@@ -895,6 +897,14 @@ export default function AdminWhatsappPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setMostrarConexion5041((actual) => !actual)}
+              aria-expanded={mostrarConexion5041}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-white px-4 text-xs font-black text-maruxa-chocolate shadow-premium"
+            >
+              {mostrarConexion5041 ? 'Ocultar opciones 5041' : 'Conectar WhatsApp 5041'}
+            </button>
             {permisoNotificaciones === 'default' && (
               <button
                 type="button"
@@ -935,6 +945,12 @@ export default function AdminWhatsappPage() {
             </button>
           </div>
         </div>
+
+        {mostrarConexion5041 && (
+          <div className="mt-4">
+            <WhatsappCoexistencia />
+          </div>
+        )}
 
         <div className="mt-4 grid gap-2 md:grid-cols-4">
           {canales.map((canal) => {

@@ -90,9 +90,9 @@ export async function POST(request: Request) {
   const wabaIdEvento = soloDigitos(cuerpo?.wabaId);
   const phoneNumberIdEvento = soloDigitos(cuerpo?.phoneNumberId);
 
-  if (!code) {
+  if (!code || !wabaIdEvento || !phoneNumberIdEvento) {
     return NextResponse.json(
-      { error: 'Meta no entrego el codigo temporal de autorizacion.' },
+      { error: 'Meta no entregó el código y los datos de la cuenta y el número. Revisa el estado de la conexión antes de volver a intentarlo.' },
       { status: 400 }
     );
   }
@@ -120,6 +120,23 @@ export async function POST(request: Request) {
   let telefono = '';
 
   if (wabaId) {
+    // Verificar el número antes de suscribir la cuenta al webhook de Maruxa.
+    const verificacion = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${wabaId}/phone_numbers?fields=id,display_phone_number`,
+      { headers: { Authorization: `Bearer ${accessTokenMeta}` }, cache: 'no-store' }
+    );
+    const datosVerificacion = await verificacion.json().catch(() => null);
+    const numerosVerificacion = Array.isArray(datosVerificacion?.data) ? datosVerificacion.data : [];
+    const numeroCorrecto = numerosVerificacion.find((numero: any) =>
+      soloDigitos(numero?.id) === phoneNumberIdEvento &&
+      soloDigitos(numero?.display_phone_number).endsWith('966785041')
+    );
+    if (!verificacion.ok || !numeroCorrecto) {
+      return NextResponse.json(
+        { error: 'No se pudo verificar que la cuenta elegida corresponda al 5041. No se modificó el webhook.' },
+        { status: 400 }
+      );
+    }
     const respuestaSuscripcion = await fetch(
       `https://graph.facebook.com/${GRAPH_VERSION}/${wabaId}/subscribed_apps`,
       {
@@ -141,27 +158,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const respuestaNumeros = await fetch(
-      `https://graph.facebook.com/${GRAPH_VERSION}/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,status`,
-      {
-        headers: { Authorization: `Bearer ${accessTokenMeta}` },
-        cache: 'no-store',
-      }
-    );
-    const numerosMeta = await respuestaNumeros.json().catch(() => null);
-    const numeros = Array.isArray(numerosMeta?.data) ? numerosMeta.data : [];
-    const numero5041 = numeros.find((numero: any) =>
-      soloDigitos(numero?.display_phone_number).endsWith('5041')
-    );
-    const numeroElegido =
-      numero5041 ||
-      numeros.find((numero: any) => String(numero?.id) === phoneNumberId) ||
-      numeros[0];
-
-    if (numeroElegido) {
-      phoneNumberId = soloDigitos(numeroElegido.id);
-      telefono = String(numeroElegido.display_phone_number || '');
-    }
+    phoneNumberId = soloDigitos(numeroCorrecto.id);
+    telefono = String(numeroCorrecto.display_phone_number || '');
   }
 
   return NextResponse.json({
