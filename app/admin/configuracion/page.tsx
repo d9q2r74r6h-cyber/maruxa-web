@@ -1683,8 +1683,8 @@ export default function ConfiguracionPage() {
         <section className="mt-8 rounded-[2rem] border border-[#4B2818]/15 bg-white p-6 shadow-sm">
           <h2 className="text-2xl font-black text-maruxa-chocolate">Vigencias de demasía</h2>
           <p className="mt-1 text-sm font-bold text-maruxa-cafe/65">
-            Cada regla se aplica desde su fecha y conserva el cálculo de los días anteriores.
-            El ajuste convierte la demasía de Caja a la escala de Planilla.
+            Cada ajuste se aplica desde su fecha. Los QQ enteros coinciden entre
+            Caja y Planilla; el ajuste se aplica a los valores fraccionarios.
           </p>
 
           {!vigenciasDemasiaDisponibles && (

@@ -1,7 +1,8 @@
 /**
  * Reglas únicas para comparar la demasía entre Caja y Planilla.
  *
- * Caja registra 0,25 QQ adicionales respecto de la misma demasía en Planilla.
+ * Los QQ enteros coinciden entre Caja y Planilla. Para valores fraccionarios,
+ * se aplica el ajuste vigente (0,25 QQ por defecto).
  * Esta equivalencia se usa sólo para cruces y alertas; no modifica los valores
  * históricos que cada módulo guarda.
  */
@@ -40,9 +41,9 @@ export function demasiaCajaAPlanilla(
   demasiaCaja: unknown,
   regla: Partial<ReglaDemasia> = REGLA_DEMASIA_PREDETERMINADA
 ) {
-  return redondearQq(
-    Math.max(0, numeroSeguro(demasiaCaja) - ajusteSeguro(regla))
-  );
+  const valorCaja = Math.max(0, numeroSeguro(demasiaCaja));
+  if (Number.isInteger(valorCaja)) return valorCaja;
+  return redondearQq(Math.max(0, valorCaja - ajusteSeguro(regla)));
 }
 
 export function compararDemasia(

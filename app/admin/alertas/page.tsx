@@ -426,7 +426,10 @@ export default function AlertasPage() {
                 demasiaEsperada,
                 demasiaCaja,
                 demasiaCajaEnPlanilla,
-                ajusteCajaAPlanilla: reglaDemasia.ajusteCajaAPlanilla,
+                ajusteCajaAPlanilla: Math.max(
+                  0,
+                  Number((demasiaCaja - demasiaCajaEnPlanilla).toFixed(2))
+                ),
                 diferencia,
               },
             ];
@@ -650,8 +653,8 @@ export default function AlertasPage() {
                 Demasía de Caja vs Amasado
               </h2>
               <p className="text-xs font-bold text-[#4B2818]/65">
-                Demasía en Planilla = Amasado − (Panaderos × 2). El ajuste de
-                Caja se aplica según la vigencia de cada fecha.
+                Demasía en Planilla = Amasado − (Panaderos × 2). Los QQ enteros
+                coinciden; los valores fraccionarios usan el ajuste vigente.
               </p>
             </div>
           </div>
@@ -725,7 +728,7 @@ export default function AlertasPage() {
                       </span>
                     </td>
                     <td className="px-3 py-3 text-right">
-                      −{alerta.ajusteCajaAPlanilla.toLocaleString('es-CL', {
+                      {alerta.ajusteCajaAPlanilla > 0 ? '−' : ''}{alerta.ajusteCajaAPlanilla.toLocaleString('es-CL', {
                         maximumFractionDigits: 2,
                       })}{' '}
                       QQ
