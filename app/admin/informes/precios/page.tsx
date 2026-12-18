@@ -146,6 +146,7 @@ export default function InformePreciosPage() {
     Record<number, string>
   >({});
   const [seleccionados, setSeleccionados] = useState<Record<number, boolean>>({});
+  const [copiasPorProducto, setCopiasPorProducto] = useState<Record<number, number>>({});
   const [descripciones, setDescripciones] = useState<
     Record<number, DescripcionSuelta>
   >({});
@@ -315,6 +316,17 @@ export default function InformePreciosPage() {
     () =>
       productosFiltrados.filter((producto) => seleccionados[producto.id]),
     [productosFiltrados, seleccionados]
+  );
+
+  const tarjetasSueltas = useMemo(
+    () =>
+      productosSeleccionados.flatMap((producto) =>
+        Array.from({ length: copiasPorProducto[producto.id] ?? 1 }, (_, indice) => ({
+          producto,
+          clave: `${producto.id}-${indice}`,
+        }))
+      ),
+    [productosSeleccionados, copiasPorProducto]
   );
 
   const gruposListado = useMemo(() => {
@@ -692,6 +704,26 @@ export default function InformePreciosPage() {
 
                   {formato === 'suelto' && activo && (
                     <div className="mt-3 grid gap-2 border-t pt-3">
+                      <label className="flex items-center justify-between gap-3 text-xs font-black text-maruxa-chocolate">
+                        Copias a imprimir
+                        <select
+                          aria-label={`Copias a imprimir de ${producto.nombre}`}
+                          value={copiasPorProducto[producto.id] ?? 1}
+                          onChange={(event) =>
+                            setCopiasPorProducto((actuales) => ({
+                              ...actuales,
+                              [producto.id]: Number(event.target.value),
+                            }))
+                          }
+                          className="h-10 w-24 rounded-lg border bg-white px-3 text-sm font-bold"
+                        >
+                          {Array.from({ length: 50 }, (_, indice) => indice + 1).map((cantidad) => (
+                            <option key={cantidad} value={cantidad}>
+                              {cantidad}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <div className="grid grid-cols-[1fr_96px] gap-2">
                         <input
                           value={
@@ -813,7 +845,9 @@ export default function InformePreciosPage() {
             </p>
             <p className="font-black text-maruxa-chocolate">
               {formato === 'listado' ? 'Precio listado' : 'Precio suelto'} ·{' '}
-              {productosSeleccionados.length} productos
+              {formato === 'suelto'
+                ? `${tarjetasSueltas.length} ${tarjetasSueltas.length === 1 ? 'tarjeta' : 'tarjetas'}`
+                : `${productosSeleccionados.length} productos`}
             </p>
           </div>
           <button
@@ -891,11 +925,11 @@ export default function InformePreciosPage() {
           </div>
         ) : (
           <div className="precios-sueltos-grid mx-auto grid w-full max-w-[600px] grid-cols-2">
-            {productosSeleccionados.map((producto) => {
+            {tarjetasSueltas.map(({ producto, clave }) => {
               const descripcion = descripciones[producto.id];
               return (
                 <article
-                  key={producto.id}
+                  key={clave}
                   style={{
                     fontFamily: fuentePrecio,
                     fontWeight: negritaPrecio ? 900 : 400,
