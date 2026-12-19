@@ -523,6 +523,7 @@ export default function RepartosPage() {
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [filas, setFilas] = useState<Fila[]>([]);
   const [copiasDetalle, setCopiasDetalle] = useState<3 | 4>(3);
+  const [mostrarImpresionDetalle, setMostrarImpresionDetalle] = useState(false);
   const [abonos, setAbonos] = useState<Record<number, number>>({});
   const [pasteles, setPasteles] = useState<Record<number, number>>({});
   const [abonoLiquidacionAnterior, setAbonoLiquidacionAnterior] = useState(0);
@@ -1985,26 +1986,6 @@ export default function RepartosPage() {
       )}
 
       <section className={vistaPlanilla === 'ingreso' ? 'min-w-0' : 'hidden'}>
-        {planilla && (
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[#4B2818]/15 bg-white p-3">
-            <div>
-              <p className="text-sm font-black text-[#2A1710]">Hoja para anotar kilos</p>
-              <p className="text-xs font-semibold text-[#4B2818]/65">Clientes y precios de {repartidor}, en una sola hoja.</p>
-            </div>
-            <div className="flex items-end gap-2">
-              <label className="grid gap-1 text-xs font-bold text-[#4B2818]">
-                Copias por hoja
-                <select value={copiasDetalle} onChange={(event) => setCopiasDetalle(Number(event.target.value) as 3 | 4)} className="h-10 rounded-md border border-[#4B2818]/30 bg-white px-3 font-bold">
-                  <option value={3}>3 copias</option>
-                  <option value={4}>4 copias</option>
-                </select>
-              </label>
-              <button type="button" onClick={imprimirDetalleReparto} disabled={cargando || filas.length === 0} className="inline-flex h-10 items-center gap-2 rounded-md bg-[#A51F2B] px-4 text-sm font-black text-white disabled:opacity-50">
-                <Printer className="h-4 w-4" /> Imprimir hoja de kilos
-              </button>
-            </div>
-          </div>
-        )}
         {!planilla ? (
           <p className="p-8 text-center text-sm font-bold text-[#4B2818]/60">
             {cargando
@@ -2033,7 +2014,12 @@ export default function RepartosPage() {
                     className="sticky left-0 z-20 w-[242px] min-w-[242px] max-w-[242px] bg-[#2A1710] px-2 py-2 text-left"
                   >
                     <span className="grid grid-cols-[1fr_auto_72px] items-center gap-2">
-                      <span>Cliente</span>
+                      <span className="flex items-center gap-1">
+                        <span>Cliente</span>
+                        <button type="button" onClick={() => setMostrarImpresionDetalle(true)} disabled={cargando || filas.length === 0} aria-label="Imprimir hoja de kilos" title="Imprimir hoja de kilos" className="inline-flex h-6 w-6 items-center justify-center rounded text-white/90 hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40">
+                          <Printer className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </span>
                       <span className="text-center capitalize">
                         <span className="block">{mesesDelAnio[mes - 1]}</span>
                         <span className="block text-[10px] text-white/70">
@@ -2376,8 +2362,29 @@ export default function RepartosPage() {
         </section>
       )}
 
+      {mostrarImpresionDetalle && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" onKeyDown={(event) => { if (event.key === 'Escape') setMostrarImpresionDetalle(false); }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="titulo-imprimir-reparto" className="w-full max-w-sm rounded-xl bg-white p-5 text-[#2A1710] shadow-xl">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="titulo-imprimir-reparto" className="text-lg font-black">Imprimir hoja de kilos</h2>
+              <button type="button" onClick={() => setMostrarImpresionDetalle(false)} aria-label="Cerrar" className="rounded p-1 hover:bg-[#FFF3DF]"><X className="h-5 w-5" /></button>
+            </div>
+            <label className="mt-4 grid gap-1 text-sm font-bold">
+              Copias por hoja
+              <select autoFocus value={copiasDetalle} onChange={(event) => setCopiasDetalle(Number(event.target.value) as 3 | 4)} className="h-10 rounded-md border border-[#4B2818]/30 bg-white px-3 font-bold">
+                <option value={3}>3 copias</option>
+                <option value={4}>4 copias</option>
+              </select>
+            </label>
+            <button type="button" onClick={() => { setMostrarImpresionDetalle(false); imprimirDetalleReparto(); }} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-[#A51F2B] px-4 text-sm font-black text-white">
+              <Printer className="h-4 w-4" aria-hidden="true" /> Imprimir
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="detalle-reparto-imprimible hidden" aria-hidden="true">
-          <div className="hoja-detalle-reparto" style={{ gridTemplateColumns: `repeat(${copiasDetalle}, minmax(0, 1fr))`, ...formatoDetalleReparto(filas.length) } as CSSProperties}>
+          <div className="hoja-detalle-reparto" style={{ gridTemplateColumns: `repeat(${copiasDetalle}, 64mm)`, ...formatoDetalleReparto(filas.length) } as CSSProperties}>
             {Array.from({ length: copiasDetalle }, (_, copia) => (
               <section key={copia} className="copia-detalle-reparto">
                 <header>
