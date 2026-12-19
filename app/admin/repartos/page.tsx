@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type WheelEvent,
 } from 'react';
@@ -18,6 +19,7 @@ import {
 } from '@/lib/liquidacion-repartos';
 import { supabase } from '@/lib/supabase';
 import { useAdminSession } from '@/components/AdminSession';
+import { formatoDetalleReparto } from '@/lib/impresion-reparto';
 
 type Cliente = {
   id: string;
@@ -520,6 +522,7 @@ export default function RepartosPage() {
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [filas, setFilas] = useState<Fila[]>([]);
+  const [copiasDetalle, setCopiasDetalle] = useState<3 | 4>(3);
   const [abonos, setAbonos] = useState<Record<number, number>>({});
   const [pasteles, setPasteles] = useState<Record<number, number>>({});
   const [abonoLiquidacionAnterior, setAbonoLiquidacionAnterior] = useState(0);
@@ -1735,8 +1738,17 @@ export default function RepartosPage() {
     window.setTimeout(limpiarModoImpresion, 1000);
   }
 
+  function imprimirDetalleReparto() {
+    document.body.classList.add('imprimiendo-detalle-reparto');
+    const limpiarModoImpresion = () =>
+      document.body.classList.remove('imprimiendo-detalle-reparto');
+    window.addEventListener('afterprint', limpiarModoImpresion, { once: true });
+    window.print();
+    window.setTimeout(limpiarModoImpresion, 1000);
+  }
+
   return (
-    <div className="space-y-5 pb-12" onWheel={evitarCambioNumeroConRueda}>
+    <div className="pagina-repartos space-y-5 pb-12" onWheel={evitarCambioNumeroConRueda}>
       <header className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-black uppercase tracking-wide text-[#A51F2B]">
@@ -1973,6 +1985,26 @@ export default function RepartosPage() {
       )}
 
       <section className={vistaPlanilla === 'ingreso' ? 'min-w-0' : 'hidden'}>
+        {planilla && (
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[#4B2818]/15 bg-white p-3">
+            <div>
+              <p className="text-sm font-black text-[#2A1710]">Hoja para anotar kilos</p>
+              <p className="text-xs font-semibold text-[#4B2818]/65">Clientes y precios de {repartidor}, en una sola hoja.</p>
+            </div>
+            <div className="flex items-end gap-2">
+              <label className="grid gap-1 text-xs font-bold text-[#4B2818]">
+                Copias por hoja
+                <select value={copiasDetalle} onChange={(event) => setCopiasDetalle(Number(event.target.value) as 3 | 4)} className="h-10 rounded-md border border-[#4B2818]/30 bg-white px-3 font-bold">
+                  <option value={3}>3 copias</option>
+                  <option value={4}>4 copias</option>
+                </select>
+              </label>
+              <button type="button" onClick={imprimirDetalleReparto} disabled={cargando || filas.length === 0} className="inline-flex h-10 items-center gap-2 rounded-md bg-[#A51F2B] px-4 text-sm font-black text-white disabled:opacity-50">
+                <Printer className="h-4 w-4" /> Imprimir hoja de kilos
+              </button>
+            </div>
+          </div>
+        )}
         {!planilla ? (
           <p className="p-8 text-center text-sm font-bold text-[#4B2818]/60">
             {cargando
@@ -2343,6 +2375,33 @@ export default function RepartosPage() {
           </div>
         </section>
       )}
+
+      <div className="detalle-reparto-imprimible hidden" aria-hidden="true">
+          <div className="hoja-detalle-reparto" style={{ gridTemplateColumns: `repeat(${copiasDetalle}, minmax(0, 1fr))`, ...formatoDetalleReparto(filas.length) } as CSSProperties}>
+            {Array.from({ length: copiasDetalle }, (_, copia) => (
+              <section key={copia} className="copia-detalle-reparto">
+                <header>
+                  <span className="espacio-detalle-reparto" />
+                  <strong>REPARTO · {repartidor}</strong>
+                </header>
+                <table>
+                  <colgroup><col style={{ width: '54%' }} /><col style={{ width: '18%' }} /><col style={{ width: '28%' }} /></colgroup>
+                  <thead><tr><th>Cliente</th><th>Precio</th><th>Total kg</th></tr></thead>
+                  <tbody>
+                    {filas.map((fila) => (
+                      <tr key={fila.key}>
+                        <td><strong>{fila.sigla || fila.nombre || 'Cliente sin nombre'}</strong>{fila.sigla && fila.nombre && fila.nombre !== fila.sigla && <small>{fila.nombre}</small>}</td>
+                        <td>{dinero(fila.precio)}</td>
+                        <td aria-label={`Total en kilos de ${fila.sigla}`}>&nbsp;</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="espacio-detalle-reparto total-detalle-reparto" />
+              </section>
+            ))}
+          </div>
+      </div>
 
       <nav className="!mt-0 flex w-full gap-1 overflow-x-auto rounded-b-lg border border-t-0 border-[#4B2818]/20 bg-[#F2E3CC] p-2 shadow-sm">
         {funcionarios.flatMap((funcionario) => {

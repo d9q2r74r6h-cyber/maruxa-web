@@ -60,6 +60,34 @@ button,input,textarea,select{font-family:ui-sans-serif,system-ui,sans-serif}.con
 
 @media print {
   @page { size: A4 landscape; margin: 8mm; }
+  body.imprimiendo-detalle-reparto { background: white; }
+  body.imprimiendo-detalle-reparto main { overflow: visible !important; }
+  body.imprimiendo-detalle-reparto .pagina-repartos > :not(.detalle-reparto-imprimible) { display: none !important; }
+  body.imprimiendo-detalle-reparto * { visibility: hidden !important; }
+  body.imprimiendo-detalle-reparto .detalle-reparto-imprimible,
+  body.imprimiendo-detalle-reparto .detalle-reparto-imprimible * { visibility: visible !important; }
+  body.imprimiendo-detalle-reparto .detalle-reparto-imprimible {
+    display: block !important;
+    position: absolute;
+    inset: 0 auto auto 0;
+    margin: 0 !important;
+    width: 100%;
+    color: #000;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  .hoja-detalle-reparto { display: grid; gap: 3mm; }
+  .copia-detalle-reparto { min-width: 0; }
+  .copia-detalle-reparto header { display: grid; gap: 2mm; height: 15mm; font-size: 8pt; }
+  .copia-detalle-reparto header strong { font-size: 9pt; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .espacio-detalle-reparto { display: block; height: 6mm; border-bottom: .2mm solid #000; }
+  .total-detalle-reparto { margin-top: 2mm; }
+  .copia-detalle-reparto table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--texto-fila); line-height: 1; }
+  .copia-detalle-reparto th, .copia-detalle-reparto td { border: .2mm solid #555; padding: var(--relleno-fila); }
+  .copia-detalle-reparto th { text-align: left; font-size: 7pt; }
+  .copia-detalle-reparto tbody tr { height: var(--alto-fila); break-inside: avoid; }
+  .copia-detalle-reparto td:first-child strong, .copia-detalle-reparto td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .copia-detalle-reparto td:first-child small { font-size: var(--texto-secundario); }
+  .copia-detalle-reparto td:nth-child(2) { text-align: right; white-space: nowrap; font-size: var(--texto-fila); }
   body.imprimiendo-liquidacion { background: #fff; }
   body.imprimiendo-liquidacion * { visibility: hidden !important; }
   body.imprimiendo-liquidacion .liquidacion-imprimible,
