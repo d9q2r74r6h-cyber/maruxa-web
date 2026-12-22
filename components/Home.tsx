@@ -134,6 +134,7 @@ export function Home() {
             <Clock size={18} aria-hidden="true" className="shrink-0 text-[#f8db9c]" />
             <strong>Horario especial:</strong>
             <span>24 y 31 de diciembre, atención hasta las <strong>18:00 horas</strong>.</span>
+            <span>Atención continuada: <strong>no cerramos de 14:00 a 16:00</strong>.</span>
           </p>
         </aside>
       )}
