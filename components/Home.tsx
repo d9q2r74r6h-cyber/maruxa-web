@@ -22,6 +22,7 @@ import { MobileCartBar } from '@/components/MobileCartBar';
 import { facebook, instagram, telefonoVisible, whatsapp } from '@/lib/datos';
 import { MARUXA } from '@/lib/marca';
 import { requiereAnticipacionProducto } from '@/lib/anticipacion-producto';
+import { mostrarAvisoHorarioFiestas } from '@/lib/aviso-horario-fiestas';
 
 type ProductoHero = {
   id: number;
@@ -67,10 +68,18 @@ export function Home() {
   const [destacados, setDestacados] = useState<ProductoHero[]>([]);
   const [cargandoDestacados, setCargandoDestacados] = useState(true);
   const [indiceDestacado, setIndiceDestacado] = useState(0);
+  const [mostrarHorarioFiestas, setMostrarHorarioFiestas] = useState(false);
   const productoDestacado = destacados[indiceDestacado] || destacados[0];
   const destacadoPorEncargo = productoDestacado
     ? requiereAnticipacionProducto(productoDestacado)
     : false;
+
+  useEffect(() => {
+    const actualizarAviso = () => setMostrarHorarioFiestas(mostrarAvisoHorarioFiestas(new Date()));
+    actualizarAviso();
+    const intervalo = window.setInterval(actualizarAviso, 60_000);
+    return () => window.clearInterval(intervalo);
+  }, []);
 
   useEffect(() => {
     let activo = true;
@@ -119,6 +128,15 @@ export function Home() {
 
   return (
     <>
+      {mostrarHorarioFiestas && (
+        <aside aria-label="Horario especial de fin de año" className="bg-[#8e1927] px-4 py-3 text-center text-white">
+          <p className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm sm:text-base">
+            <Clock size={18} aria-hidden="true" className="shrink-0 text-[#f8db9c]" />
+            <strong>Horario especial:</strong>
+            <span>24 y 31 de diciembre, atención hasta las <strong>18:00 horas</strong>.</span>
+          </p>
+        </aside>
+      )}
       <section className="relative overflow-hidden bg-[radial-gradient(circle_at_top_left,#fff7e8,#f5d9a9_42%,#a51f2b_130%)]">
         <div className="absolute -left-20 top-44 h-72 w-72 rounded-full bg-white/45 blur-3xl" />
         <div className="absolute right-[-80px] top-16 h-80 w-80 rounded-full bg-maruxa-rojo/20 blur-3xl" />
