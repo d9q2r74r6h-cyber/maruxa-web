@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { CheckCircle2, Loader2, Pencil, Plus, Printer, ReceiptText, RotateCcw, Save, Trash2, WalletCards } from 'lucide-react';
 import { useAdminSession } from '@/components/AdminSession';
 import { supabase } from '@/lib/supabase';
+import { anticipoRegistrado, anticiposDeLineas, asignarSeptimo, conflictoYaGuardado, correspondeSeptimo, fijarMontoSeptimo, proximoPagoSeptimo, resumirBaseSeptimo, ultimoSeptimoRegistrado } from '@/lib/septimo-anticipado';
+import { paginasTurnosCaja } from '@/lib/impresion-turnos-caja';
 
 type Origen = 'casa' | 'externo';
 type Funcion = 'batea' | 'cocedor' | 'oficial';
 type ConceptoBono = { id: string; nombre: string; monto: number; activo: boolean };
 type BonoAsignado = { id: string; concepto_id: string; nombre: string; monto: number };
-type Linea = { id: string; nombre: string; monto: number; monto_es_base?: boolean; total_pago?: number; dominical?: number; septimo?: number; septimo_manual?: boolean; base_demasia?: number; bonos?: BonoAsignado[]; monto_manual?: boolean; funcionario_id?: string; origen?: Origen; funcion?: Funcion; tipo_eventual?: 'externo' | 'aprendiz'; participa_demasia?: boolean };
+type Linea = { id: string; nombre: string; monto: number; monto_es_base?: boolean; total_pago?: number; dominical?: number; septimo?: number; septimo_manual?: boolean; septimo_anticipado_para?: string | null; base_demasia?: number; bonos?: BonoAsignado[]; monto_manual?: boolean; funcionario_id?: string; origen?: Origen; funcion?: Funcion; tipo_eventual?: 'externo' | 'aprendiz'; participa_demasia?: boolean };
 type BoletaNula = { id: string; folio: string; monto: number; motivo: string };
 type Turno = { id: string; nombre: string; qq?: number; lineas: Linea[] };
 type TurnoPlan = { id: string; nombre: string; panaderos: Array<{ id: string; funcionario_id: string; nombre: string; origen: Origen; funcion: Funcion }> };
@@ -124,9 +126,9 @@ const nombreDiaSemana = (fecha: string) => DIAS_SEMANA_VISIBLES[new Date(`${fech
 function textoComparable(valor: string) { return valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); }
 function desplazarFecha(fecha: string, dias: number) { const valor=new Date(`${fecha}T12:00:00`); valor.setDate(valor.getDate()+dias); return valor.toISOString().slice(0,10); }
 function esFechaIsoValida(fecha: string | null) { return Boolean(fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha) && !Number.isNaN(new Date(`${fecha}T12:00:00`).getTime())); }
-function esDiaPagoSeptimo(funcionario: Funcionario, fecha: string) { if(!funcionario.dia_descanso)return false; const siguiente=new Date(`${desplazarFecha(fecha,1)}T12:00:00`).getDay(); return DIAS_SEMANA[siguiente]===textoComparable(funcionario.dia_descanso); }
+function esDiaPagoSeptimo(funcionario: Funcionario, fecha: string) { if(!funcionario.dia_descanso || !esFechaIsoValida(fecha))return false; const siguiente=new Date(`${desplazarFecha(fecha,1)}T12:00:00`).getDay(); return DIAS_SEMANA[siguiente]===textoComparable(funcionario.dia_descanso).trim(); }
 function lineasDeCierre(cierre: Cierre) { return cierre.turnos_panaderos?.length ? cierre.turnos_panaderos.flatMap((turno)=>turno.lineas) : [...(cierre.panaderos_primer_turno||[]),...(cierre.panaderos_segundo_turno||[])]; }
-function firmaCaja(fecha: string, cajeraId: string, dotacionId: string, turnos: Turno[], gastos: Linea[], boletasNulas: BoletaNula[], totalVentas: number, efectivo: number, tarjetas: number, esFestivo: boolean, observacion: string, septimosManuales: Record<string, number>) {
+function firmaCaja(fecha: string, cajeraId: string, dotacionId: string, turnos: Turno[], gastos: Linea[], boletasNulas: BoletaNula[], totalVentas: number, efectivo: number, tarjetas: number, esFestivo: boolean, observacion: string, septimosManuales: Record<string, number>, anticiposSeleccionados: Record<string, string>) {
   return JSON.stringify({
     fecha,
     cajeraId,
@@ -156,6 +158,7 @@ function firmaCaja(fecha: string, cajeraId: string, dotacionId: string, turnos: 
     esFestivo,
     observacion: observacion.trim(),
     septimosManuales: Object.entries(septimosManuales).sort(([primero], [segundo]) => primero.localeCompare(segundo)),
+    anticiposSeleccionados: Object.entries(anticiposSeleccionados).sort(([primero], [segundo]) => primero.localeCompare(segundo)),
   });
 }
 function baseMasDemasiaGuardada(linea: Linea) { if(linea.base_demasia!==undefined)return numero(linea.base_demasia); return Math.max(0,numero(linea.total_pago??linea.monto)-totalBonos(linea)-numero(linea.dominical)-numero(linea.septimo)); }
@@ -288,7 +291,11 @@ function escaparHtml(valor: string) { return valor.replace(/[&<>"']/g, (caracter
 function nombreParaImprimir(linea: Linea) {
   return linea.nombre.trim() || (linea.tipo_eventual === 'externo' ? 'EXTERNO' : '');
 }
-function imprimirHojaTurno(titulo: string, fecha: string, qq: number, lineas: Linea[], esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string, { monto: number }>, septimosPrevios: Set<string>, posicionTurno = 0) {
+type SeptimoParaImprimir = { monto: number; anticipadoPara?: string };
+function importeSeptimoImpreso(monto: number, id: string | undefined, septimos: Map<string, SeptimoParaImprimir>) {
+  return `${dinero(monto)}${monto > 0 && id && septimos.get(id)?.anticipadoPara ? '<small style="display:block;font-size:7px;font-weight:normal">Anticipado</small>' : ''}`;
+}
+function imprimirHojaTurno(titulo: string, fecha: string, qq: number, lineas: Linea[], esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string, SeptimoParaImprimir>, septimosPrevios: Set<string>, posicionTurno = 0) {
   const calculadas = lineasCalculadas({ id: '', nombre: titulo, qq, lineas }, esFestivo, configPago, fecha, funcionarios).filter(nombreParaImprimir);
   if (!calculadas.length) return alert('Agrega al menos un panadero antes de imprimir la hoja.');
   const ventana = window.open('', '_blank', 'width=1000,height=750');
@@ -307,7 +314,7 @@ function imprimirHojaTurno(titulo: string, fecha: string, qq: number, lineas: Li
     if (linea.funcionario_id) septimosImpresos.add(linea.funcionario_id);
     const total = numero(linea.total_pago ?? linea.monto) + septimo;
     const detalleBonos = (linea.bonos || []).map((bono) => escaparHtml(`${bono.nombre} ${dinero(bono.monto)}`)).join('<br>');
-    return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion || '').toUpperCase())}</td><td class="monto">${dinero(base)}</td><td class="signo">+</td><td class="monto">${dinero(demasia)}</td><td class="signo">+</td><td class="monto bonos">${dinero(bonos)}${detalleBonos ? `<small>${detalleBonos}</small>` : ''}</td><td class="signo">+</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="signo">+</td><td class="monto">${dinero(septimo)}</td><td class="signo">=</td><td class="monto total-fila">${dinero(total)}</td><td class="firma"></td></tr>`;
+    return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion || '').toUpperCase())}</td><td class="monto">${dinero(base)}</td><td class="signo">+</td><td class="monto">${dinero(demasia)}</td><td class="signo">+</td><td class="monto bonos">${dinero(bonos)}${detalleBonos ? `<small>${detalleBonos}</small>` : ''}</td><td class="signo">+</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="signo">+</td><td class="monto">${importeSeptimoImpreso(septimo, linea.funcionario_id, septimos)}</td><td class="signo">=</td><td class="monto total-fila">${dinero(total)}</td><td class="firma"></td></tr>`;
   }).join('');
   const total = calculadas.reduce((suma, linea) => {
     const septimo = linea.funcionario_id && !septimosPrevios.has(linea.funcionario_id)
@@ -325,7 +332,7 @@ function imprimirHojaTurno(titulo: string, fecha: string, qq: number, lineas: Li
   ventana.document.close();
 }
 
-function imprimirHojaDiaria(fecha: string, turnos: Turno[], esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string,{monto:number}>) {
+function imprimirHojaDiaria(fecha: string, turnos: Turno[], esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string, SeptimoParaImprimir>) {
   const conPanaderos=turnos.map((turno)=>({...turno,lineas:lineasCalculadas(turno,esFestivo,configPago,fecha,funcionarios).filter(nombreParaImprimir)})).filter((turno)=>turno.lineas.length);
   if(!conPanaderos.length)return alert('Agrega al menos un panadero antes de imprimir la hoja.');
   const ventana=window.open('','_blank','width=1000,height=750');
@@ -340,17 +347,17 @@ function imprimirHojaDiaria(fecha: string, turnos: Turno[], esFestivo: boolean, 
       const septimo=linea.funcionario_id&&!septimosUsados.has(linea.funcionario_id)?numero(septimos.get(linea.funcionario_id)?.monto):0;
       if(septimo&&linea.funcionario_id)septimosUsados.add(linea.funcionario_id);
       const total=numero(linea.total_pago)+septimo;
-      return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion||'').toUpperCase())}</td><td class="monto">${dinero(linea.monto)}</td><td class="monto">${dinero(demasia)}</td><td class="monto">${dinero(totalBonos(linea))}</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="monto">${dinero(septimo)}</td><td class="monto total">${dinero(total)}</td><td class="firma"></td></tr>`;
+      return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion||'').toUpperCase())}</td><td class="monto">${dinero(linea.monto)}</td><td class="monto">${dinero(demasia)}</td><td class="monto">${dinero(totalBonos(linea))}</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="monto">${importeSeptimoImpreso(septimo, linea.funcionario_id, septimos)}</td><td class="monto total">${dinero(total)}</td><td class="firma"></td></tr>`;
     }).join('');
-    return `<section class="turno"><div class="turno-titulo"><strong>Panaderos · ${escaparHtml(turno.nombre)}</strong><span>QQ: ${String(turno.qq||0).replace('.',',')}</span></div><table><thead><tr><th>Panadero</th><th>Funcion</th><th>Base</th><th>Demasia</th><th>Bonos</th><th>Dominical</th><th>7mo</th><th>Total</th><th>Firma</th></tr></thead><tbody>${filas}</tbody></table></section>`;
+    return { cantidadFilas: turno.lineas.length, html: `<section class="turno"><div class="turno-titulo"><strong>Panaderos · ${escaparHtml(turno.nombre)}</strong><span>QQ: ${String(turno.qq||0).replace('.',',')}</span></div><table><thead><tr><th>Panadero</th><th>Funcion</th><th>Base</th><th>Demasia</th><th>Bonos</th><th>Dominical</th><th>7mo</th><th>Total</th><th>Firma</th></tr></thead><tbody>${filas}</tbody></table></section>` };
   });
-  const paginas=[];
-  for(let indice=0;indice<secciones.length;indice+=2)paginas.push(`<div class="pagina"><header><h1>Panaderia Maruxa · Hoja diaria de pagos y firmas</h1><div><span>Fecha: ${new Date(`${fecha}T12:00:00`).toLocaleDateString('es-CL')}</span><span>${esFestivo?'Dia festivo':'Dia normal'}</span></div></header><main>${secciones.slice(indice,indice+2).join('')}</main></div>`);
+  const paginas=paginasTurnosCaja(secciones).map((pagina)=>`<div class="pagina"><header><h1>Panaderia Maruxa · Hoja diaria de pagos y firmas</h1><div><span>Fecha: ${new Date(`${fecha}T12:00:00`).toLocaleDateString('es-CL')}</span><span>${esFestivo?'Dia festivo':'Dia normal'}</span></div></header><main${pagina.secciones.length===3?` class="tres-turnos" style="--alto-fila:${pagina.altoFila}mm"`:''}>${pagina.secciones.map((seccion)=>seccion.html).join('')}</main></div>`);
   ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Firmas ${fecha}</title><style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#24150f;margin:0}.pagina{min-height:194mm;page-break-after:always}.pagina:last-child{page-break-after:auto}header{height:22mm;border-bottom:3px solid #9f1d2b;padding-bottom:7px}h1{font-family:Georgia,serif;font-size:20px;margin:0 0 6px}header div,.turno-titulo{display:flex;justify-content:space-between;font-size:11px;font-weight:700}main{display:grid;grid-template-rows:1fr 1fr;min-height:170mm}.turno{padding-top:7mm;min-height:85mm}.turno:first-child{border-bottom:1px dashed #9f8c7d}.turno-titulo{margin-bottom:5px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:9px}th{background:#2a1710;color:#fff;text-align:left;padding:5px 4px}td{border:1px solid #bcae9e;padding:5px 4px;height:18mm}.monto{text-align:right;font-weight:700}.total{color:#9f1d2b;font-size:11px}.firma{min-width:42mm}</style></head><body>${paginas.join('')}<script>window.onload=()=>window.print()<\/script></body></html>`);
+  ventana.document.head.insertAdjacentHTML('beforeend','<style>.tres-turnos{display:flex;flex-direction:column;justify-content:space-between}.tres-turnos .turno{padding-top:2mm;min-height:0}.tres-turnos .turno:not(:last-child){border-bottom:1px dashed #9f8c7d;padding-bottom:2mm}.tres-turnos td{height:var(--alto-fila);padding:2px 4px}</style>');
   ventana.document.close();
 }
 
-function imprimirGastoDeCaja(fecha: string, turnos: Turno[], gastos: Linea[], boletasNulas: BoletaNula[], totalVentas: number, tarjetas: number, efectivo: number, esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string, { monto: number }>) {
+function imprimirGastoDeCaja(fecha: string, turnos: Turno[], gastos: Linea[], boletasNulas: BoletaNula[], totalVentas: number, tarjetas: number, efectivo: number, esFestivo: boolean, configPago: ConfigPago, funcionarios: Funcionario[], septimos: Map<string, SeptimoParaImprimir>) {
   const ventana = window.open('', '_blank', 'width=1200,height=800');
   if (!ventana) return alert('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio.');
 
@@ -372,7 +379,7 @@ function imprimirGastoDeCaja(fecha: string, turnos: Turno[], gastos: Linea[], bo
       const total = numero(linea.total_pago) + septimo;
       totalPanaderos += total;
       const demasia = recibeDemasia(linea) ? demasiaIndividual : 0;
-      return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion || '').toUpperCase())}</td><td class="monto">${dinero(linea.monto)}</td><td class="monto">${dinero(demasia)}</td><td class="monto">${dinero(totalBonos(linea))}</td><td class="monto">${dinero(linea.dominical || 0)}</td><td class="monto">${dinero(septimo)}</td><td class="monto total">${dinero(total)}</td></tr>`;
+      return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion || '').toUpperCase())}</td><td class="monto">${dinero(linea.monto)}</td><td class="monto">${dinero(demasia)}</td><td class="monto">${dinero(totalBonos(linea))}</td><td class="monto">${dinero(linea.dominical || 0)}</td><td class="monto">${importeSeptimoImpreso(septimo, linea.funcionario_id, septimos)}</td><td class="monto total">${dinero(total)}</td></tr>`;
     }).join('');
     const nombreTurno = indice === 0 ? '1RA' : indice === 1 ? '2DA' : turno.nombre.toUpperCase();
     return `<section class="turno"><div class="turno-titulo"><strong>PANADEROS ${escaparHtml(nombreTurno)}</strong><span>QQ: ${String(turno.qq || 0).replace('.', ',')}</span></div><table><thead><tr><th>Panadero</th><th>Función</th><th>Base</th><th>Demasía</th><th>Bonos</th><th>Dominical</th><th>7mo</th><th>Total</th></tr></thead><tbody>${filas}</tbody></table></section>`;
@@ -539,7 +546,9 @@ export default function CajaDiariaPage() {
   const [observacion, setObservacion] = useState('');
   const [cierre, setCierre] = useState<Cierre | null>(null);
   const [historial, setHistorial] = useState<Cierre[]>([]);
+  const [historialSeptimos, setHistorialSeptimos] = useState<{ fecha: string; cierres: Cierre[]; error: string } | null>(null);
   const [septimosManuales, setSeptimosManuales] = useState<Record<string, number>>({});
+  const [anticiposSeleccionados, setAnticiposSeleccionados] = useState<Record<string, string>>({});
   const [cargando, setCargando] = useState(true);
   const [cargandoFecha, setCargandoFecha] = useState(false);
   const [errorCargaFecha, setErrorCargaFecha] = useState('');
@@ -554,36 +563,46 @@ export default function CajaDiariaPage() {
   }, []);
 
   const firmaActual = useMemo(
-    () => firmaCaja(fecha, cajeraId, dotacionId, turnos, gastos, boletasNulas, totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales),
-    [fecha, cajeraId, dotacionId, turnos, gastos, boletasNulas, totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales]
+    () => firmaCaja(fecha, cajeraId, dotacionId, turnos, gastos, boletasNulas, totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales, anticiposSeleccionados),
+    [fecha, cajeraId, dotacionId, turnos, gastos, boletasNulas, totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales, anticiposSeleccionados]
   );
   const hayCambiosSinGuardar = firmaGuardada !== firmaActual;
+  const historialSeptimosListo = historialSeptimos?.fecha === fecha && !historialSeptimos.error;
+  const cierresParaSeptimos = historialSeptimosListo ? historialSeptimos.cierres : [];
+
+  const idsPanaderosDeTurnos = useMemo(() => new Set(turnos.flatMap((turno) => turno.lineas.filter((linea) => linea.nombre.trim() && linea.funcionario_id).map((linea) => linea.funcionario_id as string))), [turnos]);
+  const septimosRegistradosHoy = useMemo(() => new Set(cierre?.fecha === fecha ? lineasDeCierre(cierre).filter((linea) => linea.funcionario_id && numero(linea.septimo) > 0).map((linea) => linea.funcionario_id as string) : []), [cierre, fecha]);
+  const anticiposYaPagados = useMemo(() => funcionariosPanaderos.flatMap((persona) => {
+    if (!esDiaPagoSeptimo(persona, fecha)) return [];
+    const anticipo = anticipoRegistrado(cierresParaSeptimos, persona.id, fecha);
+    return anticipo ? [{ persona, ...anticipo }] : [];
+  }), [fecha, funcionariosPanaderos, historialSeptimos]);
 
   const septimos = useMemo(() => {
-    const resultado = new Map<string,{ monto:number; calculado:number; suma:number; diasTrabajados:number; fechas:string[]; detalle:Array<{ fecha:string; monto:number }> }>();
+    const resultado = new Map<string,{ monto:number; calculado:number; suma:number; diasTrabajados:number; fechas:string[]; detalle:Array<{ fecha:string; monto:number }>; anticipadoPara?:string }>();
+    if (!historialSeptimosListo) return resultado;
     const actuales = turnos.flatMap((turno)=>lineasCalculadas(turno,esFestivo,configPago,fecha,funcionariosPanaderos));
-    funcionariosPanaderos.filter((persona)=>esDiaPagoSeptimo(persona,fecha)).forEach((persona)=>{
-      let suma=0;
-      let diasTrabajados=0;
-      const fechas:string[]=[];
+    funcionariosPanaderos.filter((persona) => {
+      return correspondeSeptimo({ enTurno: idsPanaderosDeTurnos.has(persona.id), habitualHoy: esDiaPagoSeptimo(persona, fecha), seleccionado: Boolean(anticiposSeleccionados[persona.id]), anticipoPrevio: Boolean(anticipoRegistrado(cierresParaSeptimos, persona.id, fecha)), registradoHoy: septimosRegistradosHoy.has(persona.id) });
+    }).forEach((persona)=>{
       const detalle:Array<{ fecha:string; monto:number }>=[];
       for(let desplazamiento=-5;desplazamiento<=0;desplazamiento+=1){
         const dia=desplazarFecha(fecha,desplazamiento);
-        const cierreDia = historial.find((item) => item.fecha === dia);
+        const cierreDia = cierresParaSeptimos.find((item) => item.fecha === dia);
         const lineas=dia===fecha ? actuales : lineasDeCierre(cierreDia || { panaderos_primer_turno:[],panaderos_segundo_turno:[] } as Cierre);
         const montoDia=lineas.filter((linea)=>linea.funcionario_id===persona.id).reduce((total,linea)=>total+(dia===fecha ? Math.max(0,numero(linea.total_pago)-totalBonos(linea)-numero(linea.dominical)) : baseMasDemasiaGuardada(linea)),0);
-        if(montoDia>0){diasTrabajados+=1;fechas.push(dia);detalle.push({fecha:dia,monto:montoDia});suma+=montoDia;}
+        if(montoDia>0) detalle.push({fecha:dia,monto:montoDia});
       }
+      const { suma, calculado, diasTrabajados, fechas } = resumirBaseSeptimo(detalle);
       if(suma>0){
-        const calculado=suma/6;
         const monto=Object.prototype.hasOwnProperty.call(septimosManuales,persona.id)
           ? Math.max(0,numero(septimosManuales[persona.id]))
           : calculado;
-        resultado.set(persona.id,{monto,calculado,suma,diasTrabajados,fechas,detalle});
+        resultado.set(persona.id,{monto,calculado,suma,diasTrabajados,fechas,detalle,anticipadoPara:anticiposSeleccionados[persona.id]});
       }
     });
     return resultado;
-  },[turnos,esFestivo,configPago,fecha,funcionariosPanaderos,historial,septimosManuales]);
+  },[turnos,esFestivo,configPago,fecha,funcionariosPanaderos,historialSeptimos,septimosManuales,anticiposSeleccionados,idsPanaderosDeTurnos,septimosRegistradosHoy]);
   const totalSeptimos = [...septimos.values()].reduce((suma,item)=>suma+item.monto,0);
   const totalesTurnos = turnos.map((turno) => lineasCalculadas(turno, esFestivo, configPago, fecha, funcionariosPanaderos).reduce((suma, item) => suma + numero(item.total_pago ?? item.monto), 0));
   const totalPanaderos = totalesTurnos.reduce((suma, monto) => suma + monto, 0) + totalSeptimos;
@@ -595,7 +614,17 @@ export default function CajaDiariaPage() {
   const bloqueada = cierre?.estado === 'cerrada' && !editandoCierre;
   const festivoObligatorio = esFeriadoChile(fecha);
 
+  function quitarAnticipo(id: string) {
+    setAnticiposSeleccionados((actual) => { const siguiente = { ...actual }; delete siguiente[id]; return siguiente; });
+    setSeptimosManuales((actual) => { const siguiente = { ...actual }; delete siguiente[id]; return siguiente; });
+  }
+
   function intentarImprimir(imprimir: () => void) {
+    if (guardando || cargandoFecha) { alert('Espera a que termine la operación de caja antes de imprimir.'); return; }
+    if (!historialSeptimosListo && (Object.keys(anticiposSeleccionados).length > 0 || funcionariosPanaderos.some((persona) => idsPanaderosDeTurnos.has(persona.id) && esDiaPagoSeptimo(persona, fecha)))) {
+      alert('Espera a que se verifique el historial de séptimos antes de imprimir. Si la consulta falló, recarga la página.');
+      return;
+    }
     if (hayCambiosSinGuardar) {
       alert('Guarda la caja antes de imprimir. Usa “Guardar caja” o “Guardar y cerrar caja” para registrar los cambios.');
       return;
@@ -641,10 +670,12 @@ export default function CajaDiariaPage() {
       setErrorCargaFecha('Esta caja tiene un monto fuera de rango. No se mostrará como un cuadre válido: corrígela desde Editar caja y vuelve a guardarla.');
     }
     const septimosGuardados: Record<string, number> = {};
+    const anticiposGuardados = item ? anticiposDeLineas(lineasDeCierre(item)) : {};
     if (item) {
       lineasDeCierre(item).forEach((linea) => {
-        if (linea.funcionario_id && linea.septimo_manual && linea.septimo !== undefined) {
-          septimosGuardados[linea.funcionario_id] = numero(linea.septimo);
+        if (linea.funcionario_id && fijarMontoSeptimo(item.estado, Boolean(linea.septimo_anticipado_para), Boolean(linea.septimo_manual)) && linea.septimo !== undefined) {
+          const montoGuardado = numero(linea.septimo);
+          if (montoGuardado > 0 || !Object.prototype.hasOwnProperty.call(septimosGuardados, linea.funcionario_id)) septimosGuardados[linea.funcionario_id] = montoGuardado;
         }
       });
     }
@@ -665,6 +696,7 @@ export default function CajaDiariaPage() {
       || (cajeras.some((cajera) => cajera.id === cajeraId) ? cajeraId : '')
       || (cajeras.some((cajera) => cajera.id === perfil?.funcionario_id) ? perfil?.funcionario_id || '' : cajeras[0]?.id || '');
     setSeptimosManuales(septimosGuardados);
+    setAnticiposSeleccionados(anticiposGuardados);
     setTurnos(turnosCargados);
     setGastos(gastosCargados);
     setBoletasNulas(boletasNulasCargadas);
@@ -675,10 +707,25 @@ export default function CajaDiariaPage() {
     setEsFestivo(Boolean(item?.es_festivo));
     setDotacionId(item?.dotacion_id || '');
     setObservacion(item?.observacion || '');
-    setFirmaGuardada(item ? firmaCaja(fecha, cajeraCargada, item.dotacion_id || '', turnosCargados, gastosCargados, boletasNulasCargadas, numero(item.total_ventas), numero(item.efectivo), numero(item.tarjetas), Boolean(item.es_festivo), item.observacion || '', septimosGuardados) : null);
+    setFirmaGuardada(item ? firmaCaja(fecha, cajeraCargada, item.dotacion_id || '', turnosCargados, gastosCargados, boletasNulasCargadas, numero(item.total_ventas), numero(item.efectivo), numero(item.tarjetas), Boolean(item.es_festivo), item.observacion || '', septimosGuardados, anticiposGuardados) : null);
   }
 
   useEffect(() => { void cargarBase(); }, [perfil]);
+  useEffect(() => {
+    if (!perfil?.empresa_id || !esFechaIsoValida(fecha)) return;
+    let vigente = true;
+    setHistorialSeptimos(null);
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('caja_cierres').select('*')
+          .eq('empresa_id', perfil.empresa_id).gte('fecha', desplazarFecha(fecha, -7)).lt('fecha', fecha);
+        if (vigente) setHistorialSeptimos({ fecha, cierres: (data || []) as Cierre[], error: error?.message || '' });
+      } catch {
+        if (vigente) setHistorialSeptimos({ fecha, cierres: [], error: 'No se pudo consultar el historial.' });
+      }
+    })();
+    return () => { vigente = false; };
+  }, [perfil?.empresa_id, fecha]);
   useEffect(() => { if (!perfil) return; void (async()=>{ const { data }=await supabase.from('cargo_remuneraciones_especiales').select('configuracion').eq('empresa_id',perfil.empresa_id).lte('vigente_desde',fecha).order('vigente_desde',{ascending:false}).limit(1).maybeSingle(); setConfigPago((data?.configuracion as ConfigPago)||CONFIG_PAGO_BASE); })(); }, [perfil,fecha]);
   useEffect(() => {
     if (cargando || !perfil) return;
@@ -740,6 +787,34 @@ export default function CajaDiariaPage() {
 
   async function guardar(estado: 'borrador' | 'cerrada') {
     if (!perfil || !cajeraId) return alert('Selecciona la cajera responsable.');
+    if (guardando) return;
+    const idsAnticipados = Object.keys(anticiposSeleccionados);
+    if ((!historialSeptimosListo) && (idsAnticipados.length > 0 || funcionariosPanaderos.some((persona) => idsPanaderosDeTurnos.has(persona.id) && esDiaPagoSeptimo(persona, fecha)))) {
+      return alert(historialSeptimos?.error ? 'No se pudo verificar el historial de séptimos. Recarga la página antes de guardar.' : 'Espera mientras se verifica el historial de séptimos.');
+    }
+    if (idsAnticipados.some((id) => !idsPanaderosDeTurnos.has(id))) return alert('Hay un anticipo seleccionado para un panadero que ya no está en los turnos. Quítalo de la selección antes de guardar.');
+    if (idsAnticipados.some((id) => !septimos.has(id) || numero(septimos.get(id)?.monto) <= 0)) return alert('Cada anticipo seleccionado necesita un monto mayor que cero. Revisa sus días registrados o quítalo de la selección.');
+    if (idsAnticipados.length || septimos.size) {
+      setGuardando(true);
+      let data: Cierre[] | null = null;
+      let error: unknown = null;
+      try {
+        const respuesta = await supabase.from('caja_cierres').select('*')
+          .eq('empresa_id', perfil.empresa_id).gte('fecha', desplazarFecha(fecha, -7)).lt('fecha', fecha);
+        data = respuesta.data as Cierre[] | null;
+        error = respuesta.error;
+      } catch (fallo) { error = fallo; }
+      setGuardando(false);
+      if (error) return alert('No se pudo verificar si hay séptimos anticipados. Inténtalo nuevamente.');
+      const cierresRecientes = (data || []) as Cierre[];
+      for (const persona of funcionariosPanaderos) {
+        const objetivo = anticiposSeleccionados[persona.id] || (numero(septimos.get(persona.id)?.monto) > 0 && esDiaPagoSeptimo(persona, fecha) ? fecha : '');
+        if (!objetivo || !anticipoRegistrado(cierresRecientes, persona.id, objetivo)) continue;
+        const montoGuardado = cierre?.fecha === fecha ? lineasDeCierre(cierre).filter((linea) => linea.funcionario_id === persona.id).reduce((suma, linea) => suma + numero(linea.septimo), 0) : 0;
+        if (!conflictoYaGuardado(Boolean(anticiposSeleccionados[persona.id]), numero(septimos.get(persona.id)?.monto), montoGuardado)) return alert(`Ya existe un anticipo para ${nombreBreve(persona)}. Recarga la caja y revisa el pago antes de guardar.`);
+        if (!confirm(`${nombreBreve(persona)} tiene un anticipo anterior y esta caja ya tiene otro séptimo guardado. Revisa si es un pago duplicado. ¿Deseas conservar el registro existente y continuar?`)) return;
+      }
+    }
     const boletasInformadas = boletasNulas.filter(
       (boleta) => boleta.folio.trim() || boleta.motivo.trim() || numero(boleta.monto)
     );
@@ -764,9 +839,8 @@ export default function CajaDiariaPage() {
       ...turno,
       lineas:lineasCalculadas(turno,esFestivo,configPago,fecha,funcionariosPanaderos).filter((item)=>item.nombre.trim()||item.monto).map((item)=>{
         const baseDemasia=Math.max(0,numero(item.total_pago)-totalBonos(item)-numero(item.dominical));
-        const septimo=item.funcionario_id&&!septimosAsignados.has(item.funcionario_id)?numero(septimos.get(item.funcionario_id)?.monto):0;
-        if(septimo&&item.funcionario_id)septimosAsignados.add(item.funcionario_id);
-        return {...item,base_demasia:baseDemasia,septimo,septimo_manual:Boolean(item.funcionario_id && Object.prototype.hasOwnProperty.call(septimosManuales,item.funcionario_id)),total_pago:numero(item.total_pago)+septimo};
+        const { septimo, anticipadoPara, primeraLinea } = asignarSeptimo(item.funcionario_id, item.funcionario_id ? numero(septimos.get(item.funcionario_id)?.monto) : 0, anticiposSeleccionados, septimosAsignados);
+        return {...item,base_demasia:baseDemasia,septimo,septimo_manual:primeraLinea && fijarMontoSeptimo(estado, Boolean(anticipadoPara), Boolean(item.funcionario_id && Object.prototype.hasOwnProperty.call(septimosManuales,item.funcionario_id))),septimo_anticipado_para:anticipadoPara,total_pago:numero(item.total_pago)+septimo};
       }),
     }));
     const datosBase = {
@@ -808,7 +882,7 @@ export default function CajaDiariaPage() {
     setEditandoCierre(false);
     setFirmaGuardada(
       boletasPendientesDeActualizar
-        ? firmaCaja(fecha, cajeraId, dotacionId, turnos, gastos, [], totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales)
+        ? firmaCaja(fecha, cajeraId, dotacionId, turnos, gastos, [], totalVentas, efectivo, tarjetas, esFestivo, observacion, septimosManuales, anticiposSeleccionados)
         : firmaActual
     );
     if(estado==='cerrada'&&septimosIncompletos.length){
@@ -834,15 +908,16 @@ export default function CajaDiariaPage() {
       </header>
 
       <section className="grid gap-3 rounded-xl border border-[#4B2818]/15 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-4">
-        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60"><span className="flex items-center justify-between gap-2"><span>Fecha</span><strong className="text-[#A51F2B]">{nombreDiaSemana(fecha)}</strong></span><input type="date" value={fecha} onChange={(event) => setFecha(event.target.value)} className="h-11 w-full min-w-0 rounded-md border px-3 text-sm font-bold normal-case" /></label>
-        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60">Cajera responsable<select value={cajeraId} disabled={bloqueada} onChange={(event) => setCajeraId(event.target.value)} className="h-11 w-full min-w-0 rounded-md border bg-white px-3 text-sm font-bold normal-case disabled:bg-stone-100"><option value="">Seleccionar</option>{cajeras.map((item) => <option key={item.id} value={item.id}>{item.nombre_completo}</option>)}</select></label>
-        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60">Dotación del día<select value={dotacionId} disabled={bloqueada} onChange={(event) => aplicarDotacion(event.target.value)} className="h-11 w-full min-w-0 rounded-md border bg-white px-3 text-sm font-bold normal-case disabled:bg-stone-100"><option value="">Seleccionar dotación</option>{plantillas.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}</select></label>
-        <label className="flex h-11 items-center gap-3 self-end rounded-md border px-3 text-sm font-black"><input type="checkbox" checked={esFestivo} disabled={bloqueada || festivoObligatorio} onChange={(event) => setEsFestivo(event.target.checked)} className="h-4 w-4 accent-[#A51F2B]" />{festivoObligatorio ? 'Festivo automático' : 'Día festivo'}</label>
+        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60"><span className="flex items-center justify-between gap-2"><span>Fecha</span><strong className="text-[#A51F2B]">{nombreDiaSemana(fecha)}</strong></span><input type="date" value={fecha} disabled={guardando} onChange={(event) => setFecha(event.target.value)} className="h-11 w-full min-w-0 rounded-md border px-3 text-sm font-bold normal-case" /></label>
+        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60">Cajera responsable<select value={cajeraId} disabled={bloqueada || guardando} onChange={(event) => setCajeraId(event.target.value)} className="h-11 w-full min-w-0 rounded-md border bg-white px-3 text-sm font-bold normal-case disabled:bg-stone-100"><option value="">Seleccionar</option>{cajeras.map((item) => <option key={item.id} value={item.id}>{item.nombre_completo}</option>)}</select></label>
+        <label className="grid min-w-0 gap-1 text-xs font-black uppercase text-[#4B2818]/60">Dotación del día<select value={dotacionId} disabled={bloqueada || guardando} onChange={(event) => aplicarDotacion(event.target.value)} className="h-11 w-full min-w-0 rounded-md border bg-white px-3 text-sm font-bold normal-case disabled:bg-stone-100"><option value="">Seleccionar dotación</option>{plantillas.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}</select></label>
+        <label className="flex h-11 items-center gap-3 self-end rounded-md border px-3 text-sm font-black"><input type="checkbox" checked={esFestivo} disabled={bloqueada || guardando || festivoObligatorio} onChange={(event) => setEsFestivo(event.target.checked)} className="h-4 w-4 accent-[#A51F2B]" />{festivoObligatorio ? 'Festivo automático' : 'Día festivo'}</label>
       </section>
       {errorDotaciones && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-black text-red-800">No se pudieron cargar las dotaciones: {errorDotaciones}. Ejecuta la migración 20260803_dotaciones_por_nombre_feriados.sql.</div>}
       {errorCargaFecha && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-black text-red-800">{errorCargaFecha}</div>}
+      {historialSeptimos?.fecha === fecha && historialSeptimos.error && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-black text-red-800">No se pudo verificar el historial de séptimos. Recarga la página antes de revisar o guardar esos pagos.</div>}
 
-      <fieldset disabled={bloqueada} className="space-y-5 disabled:opacity-75">
+      <fieldset disabled={bloqueada || guardando} className="space-y-5 disabled:opacity-75">
         <div className="grid gap-5 xl:grid-cols-2">
           <div className="space-y-5">
             {turnos.map((turno, indiceTurno) => {
@@ -860,6 +935,36 @@ export default function CajaDiariaPage() {
         </div>
 
         <EditorBoletasNulas boletas={boletasNulas} onChange={setBoletasNulas} disponible={boletasNulasDisponibles !== false} />
+
+        <details className="rounded-xl border border-[#D9C4A7] bg-white p-4 shadow-sm">
+          <summary className="cursor-pointer font-black text-[#2A1710]">Anticipar séptimo · {Object.keys(anticiposSeleccionados).length} seleccionados</summary>
+          <p className="mt-2 text-xs font-bold text-[#4B2818]/70">Selecciona panaderos de los turnos de hoy. Se suman la base y la demasía de los últimos seis días hasta esta fecha y se divide por 6. El pago se asociará al próximo día habitual.</p>
+          {!historialSeptimosListo && <p className="mt-3 text-sm font-bold text-amber-800">{historialSeptimos?.error ? 'No se pudo verificar el historial. Recarga la página.' : 'Verificando el historial de pagos...'}</p>}
+          {idsPanaderosDeTurnos.size === 0 && <p className="mt-3 text-sm font-bold text-[#4B2818]/65">Agrega primero a los panaderos en sus turnos.</p>}
+          <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {funcionariosPanaderos.filter((persona) => idsPanaderosDeTurnos.has(persona.id)).map((persona) => {
+              const objetivo = anticiposSeleccionados[persona.id] || proximoPagoSeptimo(fecha, persona.dia_descanso);
+              const habitualHoy = esDiaPagoSeptimo(persona, fecha);
+              const anticipoDeHoy = habitualHoy ? anticipoRegistrado(cierresParaSeptimos, persona.id, fecha) : null;
+              const previo = objetivo ? anticipoRegistrado(cierresParaSeptimos, persona.id, objetivo) : null;
+              const ultimo = ultimoSeptimoRegistrado(cierresParaSeptimos, persona.id);
+              const bloqueado = !historialSeptimosListo || cargandoFecha || habitualHoy || !objetivo || Boolean(previo);
+              return <label key={persona.id} className={`flex items-start gap-3 rounded-lg border p-3 ${bloqueado ? 'bg-stone-50 text-stone-500' : 'bg-[#FFF9EF] text-[#2A1710]'}`}>
+                <input type="checkbox" className="mt-1 h-4 w-4 accent-[#A51F2B]" disabled={bloqueado} checked={Boolean(anticiposSeleccionados[persona.id])} onChange={(event) => {
+                  if (event.target.checked && objetivo) {
+                    if (ultimo && !confirm(`${persona.nombre_completo} ya tiene un séptimo registrado el ${new Date(`${ultimo.fecha}T12:00:00`).toLocaleDateString('es-CL')} (${dinero(ultimo.monto)})${ultimo.estado === 'borrador' ? ', en una caja en borrador' : ''}. ¿Registrar además un anticipo para el pago habitual del ${new Date(`${objetivo}T12:00:00`).toLocaleDateString('es-CL')}?`)) return;
+                    setAnticiposSeleccionados((actual) => ({ ...actual, [persona.id]: objetivo }));
+                  }
+                  else quitarAnticipo(persona.id);
+                }} />
+                <span className="min-w-0"><span className="block text-sm font-black">{persona.nombre_completo}</span><span className="block text-xs font-bold">{anticipoDeHoy ? `Pago de hoy anticipado el ${new Date(`${anticipoDeHoy.fecha}T12:00:00`).toLocaleDateString('es-CL')}${anticipoDeHoy.estado === 'borrador' ? ' (borrador: revisar)' : ''}` : previo ? `Anticipo ya registrado el ${new Date(`${previo.fecha}T12:00:00`).toLocaleDateString('es-CL')}${previo.estado === 'borrador' ? ' (borrador: revisar)' : ''}` : habitualHoy ? 'El pago habitual corresponde hoy' : objetivo ? `Pago habitual: ${new Date(`${objetivo}T12:00:00`).toLocaleDateString('es-CL')}` : 'Configura el día de descanso para evitar duplicados'}</span></span>
+              </label>;
+            })}
+          </div>
+          {Object.keys(anticiposSeleccionados).filter((id) => !idsPanaderosDeTurnos.has(id) || !funcionariosPanaderos.some((persona) => persona.id === id)).map((id) => <p key={id} className="mt-2 text-sm font-bold text-red-700">Un panadero seleccionado ya no está disponible en los turnos o en el listado. <button type="button" className="underline" onClick={() => quitarAnticipo(id)}>Quitar selección</button></p>)}
+        </details>
+
+        {anticiposYaPagados.length > 0 && <section className="rounded-xl border border-emerald-300 bg-emerald-50 p-4"><h2 className="font-black text-emerald-900">Séptimos registrados por anticipado</h2><p className="mt-1 text-xs font-bold text-emerald-900/70">No se vuelven a sugerir para hoy. Revisa la caja indicada si el registro está en borrador.</p><ul className="mt-2 space-y-1 text-sm font-bold text-emerald-900">{anticiposYaPagados.map(({ persona, fecha: fechaAnticipo, estado, monto }) => <li key={persona.id}>{persona.nombre_completo} · {dinero(monto)} · {new Date(`${fechaAnticipo}T12:00:00`).toLocaleDateString('es-CL')}{estado === 'borrador' ? ' · caja en borrador: revisar' : ' · pagado'}{septimosRegistradosHoy.has(persona.id) ? ' · Esta caja ya tiene otro séptimo registrado: revisa posible duplicado.' : ''}</li>)}</ul></section>}
 
         {septimos.size>0&&<section className="rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-sm"><div className="flex items-center justify-between gap-3"><div><h2 className="font-black text-[#2A1710]">Pago de 7mo</h2><p className="text-xs font-bold text-[#4B2818]/60">El cálculo es sugerido e incluye los días guardados, incluso si siguen como borrador. Puedes modificar el monto antes de cerrar la caja.</p></div><span className="rounded-full bg-[#2A1710] px-4 py-2 text-sm font-black text-white">{dinero(totalSeptimos)}</span></div><div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{[...septimos.entries()].map(([id,item])=>{const persona=funcionariosPanaderos.find((funcionario)=>funcionario.id===id);return <div key={id} className={`rounded-lg border bg-white p-3 ${item.diasTrabajados<6?'border-red-300':'border-emerald-200'}`}><div className="flex items-center gap-3"><span className="min-w-0 flex-1 truncate font-black">{persona?nombreBreve(persona):'Panadero'}</span><label className="grid gap-1 text-[10px] font-black uppercase text-[#4B2818]/60"><span>Monto 7mo</span><input type="text" inputMode="numeric" value={Math.round(item.monto)||''} onFocus={(event)=>event.currentTarget.select()} onChange={(event)=>setSeptimosManuales((actuales)=>({...actuales,[id]:Math.max(0,numero(event.target.value))}))} className="h-10 w-32 rounded-lg border-2 border-amber-300 px-3 text-right text-base font-black text-[#A51F2B] outline-none focus:border-[#A51F2B]"/></label></div><p className={`mt-2 text-xs font-black ${item.diasTrabajados<6?'text-red-700':'text-emerald-700'}`}>{item.diasTrabajados} de 6 dias trabajados{item.diasTrabajados<6?' · requiere confirmacion':''}</p><p className="mt-1 text-[10px] font-bold text-[#4B2818]/70">Base: {dinero(item.suma)} ÷ 6 = {dinero(item.calculado)}</p><p className="mt-1 text-[10px] leading-4 text-[#4B2818]/65">{item.detalle.map((dia)=>`${new Date(`${dia.fecha}T12:00:00`).toLocaleDateString('es-CL',{day:'2-digit',month:'2-digit'})}: ${dinero(dia.monto)}`).join(' · ')}</p></div>})}</div></section>}
 
@@ -913,7 +1018,7 @@ export default function CajaDiariaPage() {
         {bloqueada && <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-black text-emerald-800">Cierre bloqueado</span>}
       </div>
 
-      <section className="rounded-xl border border-[#4B2818]/15 bg-white p-4 shadow-sm"><h2 className="font-black text-[#2A1710]">Últimos cierres</h2><p className="mt-1 text-xs font-bold text-[#4B2818]/60">Cuadre = efectivo + tarjetas + panaderos + compras/gastos. Haz clic en una fecha para cargarla.</p><div className="mt-3 overflow-x-auto"><table className="w-full min-w-[880px] text-sm"><thead className="bg-[#FFF3DF]"><tr><th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-left">Cajera</th><th className="px-3 py-2 text-right">Vale</th><th className="px-3 py-2 text-right">Cuadre</th><th className="px-3 py-2 text-right">Diferencia</th><th className="px-3 py-2 text-right">Estado</th></tr></thead><tbody>{historial.map((item) => { const montoInvalido=tieneMontoFueraDeRango(item); const cuadreGuardado=montoInvalido?0:totalCuadreGuardado(item); const diferencia=montoInvalido?0:diferenciaGuardada(item); const diferenciaTexto=montoInvalido?'Monto inválido: revisar caja':Math.abs(diferencia) < 0.5 ? 'Cuadrada' : diferencia > 0 ? `Faltan ${dinero(diferencia)}` : `Sobran ${dinero(Math.abs(diferencia))}`; return <tr key={item.id} className="cursor-pointer border-b hover:bg-[#FFF9EF]" onClick={() => setFecha(item.fecha)}><td className="px-3 py-2 font-black">{new Date(`${item.fecha}T12:00:00`).toLocaleDateString('es-CL')}</td><td className="px-3 py-2">{item.cajera_nombre}</td><td className="px-3 py-2 text-right font-black">{montoInvalido?'Revisar':dinero(item.total_ventas)}</td><td className="px-3 py-2 text-right font-black">{montoInvalido?'Revisar':dinero(cuadreGuardado)}</td><td className={`px-3 py-2 text-right font-black ${montoInvalido || Math.abs(diferencia) >= 0.5 ? 'text-red-700' : 'text-emerald-700'}`}>{diferenciaTexto}</td><td className="px-3 py-2 text-right"><span className={`rounded-full px-2 py-1 text-[10px] font-black uppercase ${item.estado === 'cerrada' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{item.estado}</span></td></tr>; })}</tbody></table></div></section>
+      <section className="rounded-xl border border-[#4B2818]/15 bg-white p-4 shadow-sm"><h2 className="font-black text-[#2A1710]">Últimos cierres</h2><p className="mt-1 text-xs font-bold text-[#4B2818]/60">Cuadre = efectivo + tarjetas + panaderos + compras/gastos. Haz clic en una fecha para cargarla.</p><div className="mt-3 overflow-x-auto"><table className="w-full min-w-[880px] text-sm"><thead className="bg-[#FFF3DF]"><tr><th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-left">Cajera</th><th className="px-3 py-2 text-right">Vale</th><th className="px-3 py-2 text-right">Cuadre</th><th className="px-3 py-2 text-right">Diferencia</th><th className="px-3 py-2 text-right">Estado</th></tr></thead><tbody>{historial.map((item) => { const montoInvalido=tieneMontoFueraDeRango(item); const cuadreGuardado=montoInvalido?0:totalCuadreGuardado(item); const diferencia=montoInvalido?0:diferenciaGuardada(item); const diferenciaTexto=montoInvalido?'Monto inválido: revisar caja':Math.abs(diferencia) < 0.5 ? 'Cuadrada' : diferencia > 0 ? `Faltan ${dinero(diferencia)}` : `Sobran ${dinero(Math.abs(diferencia))}`; return <tr key={item.id} className="cursor-pointer border-b hover:bg-[#FFF9EF]" onClick={() => { if (!guardando) setFecha(item.fecha); }}><td className="px-3 py-2 font-black">{new Date(`${item.fecha}T12:00:00`).toLocaleDateString('es-CL')}</td><td className="px-3 py-2">{item.cajera_nombre}</td><td className="px-3 py-2 text-right font-black">{montoInvalido?'Revisar':dinero(item.total_ventas)}</td><td className="px-3 py-2 text-right font-black">{montoInvalido?'Revisar':dinero(cuadreGuardado)}</td><td className={`px-3 py-2 text-right font-black ${montoInvalido || Math.abs(diferencia) >= 0.5 ? 'text-red-700' : 'text-emerald-700'}`}>{diferenciaTexto}</td><td className="px-3 py-2 text-right"><span className={`rounded-full px-2 py-1 text-[10px] font-black uppercase ${item.estado === 'cerrada' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{item.estado}</span></td></tr>; })}</tbody></table></div></section>
     </div>
   );
 }
