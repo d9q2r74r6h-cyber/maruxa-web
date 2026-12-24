@@ -8,6 +8,7 @@ import {
   type ProductoPedidoFuente,
 } from '@/lib/pedidos';
 import { enviarNotificacionesPedido } from '@/lib/pedidos-notificaciones';
+import { avisarPasteleriaPedidoWeb } from '@/lib/avisos-pedido-web-servidor';
 import { requiereAnticipacionProducto } from '@/lib/anticipacion-producto';
 
 type ProductoPedidoConsulta = ProductoPedidoFuente & {
@@ -167,10 +168,16 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle();
 
-    const notificacion = await enviarNotificacionesPedido(
-      pedido,
-      cuentaTransferencia || null
-    );
+    // Una falla del aviso no debe presentar como rechazado un pedido ya guardado.
+    const [notificacion, avisoPasteleria] = await Promise.all([
+      enviarNotificacionesPedido(pedido, cuentaTransferencia || null)
+        .catch(() => ({ error: 'No se pudo enviar la notificación por correo.' })),
+      avisarPasteleriaPedidoWeb(admin, empresa.id, pedido)
+        .catch(() => ({ enviados: 0, errores: ['No se pudo completar el aviso a pastelería.'] })),
+    ]);
+    if (avisoPasteleria.errores.length) {
+      console.error(`Pedido #${pedido.id}: ${avisoPasteleria.errores.length} problemas con el aviso a pastelería.`);
+    }
     return NextResponse.json({
       pedido,
       advertencia: notificacion.error
