@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase';
 import { obtenerEmpresaActual } from '@/lib/empresa';
 import { describirRetiro, retiroCoincideConRecepcion } from '@/lib/retiro-pedidos';
 import { esPedidoRetiro2447 } from '@/lib/canal-retiro';
+import { nombreProducto2447 } from '@/lib/presentacion-pedido-2447';
+import { resumirAvisosPedido, type EventoAvisoPedido } from '@/lib/estado-avisos-pedido';
 
 
 type Pedido = {
@@ -27,12 +29,14 @@ type Pedido = {
     precio: number;
     imagen?: string | null;
     tamano?: string;
+    codigo?: string | null;
   }[];
   created_at?: string;
 };
 
 export default function AdminPedidosPage() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
+  const [avisosPorPedido, setAvisosPorPedido] = useState<Record<number, EventoAvisoPedido[]>>({});
   const [loading, setLoading] = useState(true);
 
   const [filtroEstado, setFiltroEstado] = useState('todos');
@@ -108,7 +112,7 @@ export default function AdminPedidosPage() {
     const productos = (pedido.productos || [])
       .map(
         (producto) =>
-          `<tr><td>${escapar(producto.cantidad)}</td><td>${escapar(producto.nombre)}</td><td>$${Number(producto.precio || 0).toLocaleString('es-CL')}</td></tr>`
+          `<tr><td>${escapar(producto.cantidad)}</td><td>${escapar(esPedidoRetiro2447(pedido) || pedido.origen === 'web' ? nombreProducto2447(producto) : producto.nombre)}</td><td>$${Number(producto.precio || 0).toLocaleString('es-CL')}</td></tr>`
       )
       .join('');
 
@@ -280,6 +284,17 @@ export default function AdminPedidosPage() {
     }]));
     setPedidos(pedidosCargados);
     setLoading(false);
+    const { data: eventos, error: errorEventos } = await supabase.from('whatsapp_eventos')
+      .select('id,pedido_id,estado,created_at,payload')
+      .eq('empresa_id', empresa.id).eq('tipo', 'aviso_administrador')
+      .order('created_at', { ascending: false }).limit(500);
+    if (errorEventos) { setAvisosPorPedido({}); return; }
+    const agrupados: Record<number, EventoAvisoPedido[]> = {};
+    for (const evento of (eventos || []) as EventoAvisoPedido[]) {
+      const id = Number(evento.pedido_id || evento.payload?.pedido_id);
+      if (Number.isSafeInteger(id) && id > 0) (agrupados[id] ||= []).push(evento);
+    }
+    setAvisosPorPedido(agrupados);
   }
 
   useEffect(() => {
@@ -624,6 +639,11 @@ export default function AdminPedidosPage() {
     <BellRing className="h-4 w-4" />
     {reenviandoAviso === pedido.id ? 'Reenviando...' : 'Reenviar a pastelería'}
   </button>
+  {(pedido.origen === 'web' || esPedidoRetiro2447(pedido)) && (() => {
+    const resumen = resumirAvisosPedido(avisosPorPedido[pedido.id] || []);
+    if (!resumen.total) return null;
+    return <p className={`mt-2 text-xs font-bold ${resumen.fallidos ? 'text-red-700' : 'text-[#4B2818]/70'}`}>Avisos a trabajadores: {resumen.entregados} con entrega confirmada · {resumen.pendientes} sin confirmación · {resumen.fallidos} fallidos{resumen.manuales ? ` · ${resumen.manuales} por reenvío manual` : ''}.</p>;
+  })()}
 </div>
               </div>
 
@@ -650,10 +670,10 @@ export default function AdminPedidosPage() {
 
                         <div>
                             <p className="font-black text-maruxa-chocolate">
-                            {producto.nombre}
+                            {esPedidoRetiro2447(pedido) || pedido.origen === 'web' ? nombreProducto2447(producto) : producto.nombre}
                             </p>
 
-                            {producto.tamano && (
+                            {producto.tamano && pedido.origen !== 'web' && !esPedidoRetiro2447(pedido) && (
                             <p className="text-sm font-bold text-maruxa-cafe/70">
                                 {producto.tamano}
                             </p>

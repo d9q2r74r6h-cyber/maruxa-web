@@ -17,6 +17,7 @@ import { telefonosCoinciden } from '@/lib/telefonos';
 import { retiroPendienteWhatsApp } from '@/lib/retiro-pedidos';
 import { crearEnlaceRetiro, urlEnlaceRetiro } from '@/lib/enlace-retiro';
 import { esCanalRetiro2447 } from '@/lib/canal-retiro';
+import { detallePlantilla2447, detalleProductos2447, nombreProducto2447 } from '@/lib/presentacion-pedido-2447';
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -155,7 +156,7 @@ async function enviarCorreoPedidoWhatsApp(pedido: any) {
     ?.map(
       (producto: any) => `
         <li>
-          <strong>${escaparHtml(producto.nombre)}</strong><br/>
+          <strong>${escaparHtml(pedido.es2447 ? nombreProducto2447(producto) : producto.nombre)}</strong><br/>
           Cantidad: ${escaparHtml(producto.cantidad)}<br/>
           Precio: $${Number(producto.precio || 0).toLocaleString('es-CL')}
         </li>
@@ -313,7 +314,8 @@ async function enviarPlantillaPedidoTrabajador(
     id: string | number;
     cliente: string;
     telefono: string;
-    productos: Array<{ nombre: string; cantidad: number }>;
+    productos: Array<{ nombre: string; cantidad: number; codigo?: string | null; tamano?: string | null }>;
+    es2447?: boolean;
     total: number;
     observaciones?: string | null;
     direccion?: string | null;
@@ -330,10 +332,9 @@ async function enviarPlantillaPedidoTrabajador(
     };
   }
 
-  const productos = pedido.productos
-    .map((producto) => `${producto.cantidad} x ${producto.nombre}`)
-    .join(', ')
-    .slice(0, 700);
+  const productos = pedido.es2447
+    ? detallePlantilla2447(pedido.productos)
+    : pedido.productos.map((producto) => `${producto.cantidad} x ${producto.nombre}`).join(', ').slice(0, 700);
   const valores = [
     nombreTrabajador || 'Trabajador',
     String(pedido.id),
@@ -511,7 +512,8 @@ async function avisarResponsablesPedido(
     id: string | number;
     cliente: string;
     telefono: string;
-    productos: Array<{ nombre: string; cantidad: number }>;
+    productos: Array<{ nombre: string; cantidad: number; codigo?: string | null; tamano?: string | null }>;
+    es2447?: boolean;
     total: number;
     observaciones?: string | null;
     direccion?: string | null;
@@ -539,9 +541,9 @@ async function avisarResponsablesPedido(
     return ['No hay trabajadores seleccionados para recibir pedidos con teléfono o correo configurado.'];
   }
 
-  const detalleProductos = pedido.productos
-    .map((producto) => `${producto.cantidad} x ${producto.nombre}`)
-    .join(', ');
+  const detalleProductos = pedido.es2447
+    ? detalleProductos2447(pedido.productos)
+    : pedido.productos.map((producto) => `${producto.cantidad} x ${producto.nombre}`).join(', ');
   const texto = [
     `Nuevo pedido de pastelería #${pedido.id}`,
     `Cliente: ${pedido.cliente}`,
@@ -561,22 +563,20 @@ async function avisarResponsablesPedido(
       const telefono = String(funcionario.telefono || '').replace(/\D/g, '');
       const email = String(funcionario.email || '').trim().toLowerCase();
       const nombreCompleto = String(funcionario.nombre_completo || 'Trabajador').trim();
-      const resultado = telefono
-        ? await enviarPlantillaPedidoTrabajador(
-            telefono,
-            nombreCompleto,
-            pedido
-          )
-        : { error: null, messageId: null, respuesta: null };
+      const envio = telefono ? enviarPlantillaPedidoTrabajador(telefono, nombreCompleto, pedido) : null;
+      const resultado = envio
+        ? await (pedido.es2447 ? envio.catch((error) => ({ error: error instanceof Error ? error.message : 'Error de envío', messageId: null, respuesta: null })) : envio)
+        : { error: pedido.es2447 ? 'No tiene teléfono configurado.' : null, messageId: null, respuesta: null };
 
-      if (resultado.messageId) {
+      if (resultado.messageId || (pedido.es2447 && resultado.error)) {
         await admin.from('whatsapp_eventos').insert({
           empresa_id: empresaId,
-          message_id: resultado.messageId,
+          message_id: resultado.messageId || `aviso-fallido-${crypto.randomUUID()}`,
+          ...(pedido.es2447 ? { pedido_id: pedido.id } : {}),
           telefono: formatearTelefonoWhatsApp(telefono),
           tipo: 'aviso_administrador',
-          estado: 'aceptado',
-          observacion: `Pedido #${pedido.id} enviado a ${funcionario.nombre_completo}.`,
+          estado: resultado.error ? 'error' : 'aceptado',
+          observacion: resultado.error ? `No se pudo enviar el pedido #${pedido.id} a ${funcionario.nombre_completo}: ${resultado.error}` : `Pedido #${pedido.id} aceptado por WhatsApp para ${funcionario.nombre_completo}.`,
           payload: {
             direccion: 'saliente',
             origen: 'aviso_pedido',
@@ -592,7 +592,7 @@ async function avisarResponsablesPedido(
         const productosHtml = pedido.productos
           .map(
             (producto) =>
-              `<li><strong>${escaparHtml(producto.cantidad)} x ${escaparHtml(producto.nombre)}</strong></li>`
+              `<li><strong>${escaparHtml(producto.cantidad)} x ${escaparHtml(pedido.es2447 ? nombreProducto2447(producto) : producto.nombre)}</strong></li>`
           )
           .join('');
         const { error: errorEnvio } = await resend.emails.send({
@@ -1022,6 +1022,7 @@ export async function POST(request: Request) {
       }
 
       const productosOrden = mensaje.order.product_items;
+      const es2447 = esCanalRetiro2447(valor.metadata, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER);
       const codigos = productosOrden
         .map((item) => item.product_retailer_id?.trim())
         .filter(Boolean) as string[];
@@ -1091,6 +1092,7 @@ export async function POST(request: Request) {
             ? `${producto.nombre}${tamano ? ` ${tamano}` : ''}`
             : `Producto WhatsApp ${codigo}`,
           cantidad,
+          ...(es2447 && tamano ? { tamano } : {}),
           precio: precioWhatsApp || Number(producto?.precio || 0),
           imagen: producto?.imagen || null,
           origen_precio: precioWhatsApp ? 'whatsapp' : 'erp',
@@ -1123,7 +1125,6 @@ export async function POST(request: Request) {
         `WhatsApp ${mensaje.from || ''}`;
       const direccionCliente = clienteRegistrado?.direccion || null;
       const repartidorCliente = clienteRegistrado?.repartidor_nombre || null;
-      const es2447 = esCanalRetiro2447(valor.metadata, process.env.WHATSAPP_PHONE_NUMBER_ID, process.env.WHATSAPP_DISPLAY_PHONE_NUMBER);
       const observacionesPedido = es2447
         ? ['Pedido recibido desde el carro de WhatsApp.', faltantes.length ? `Revisar codigos sin coincidencia: ${faltantes.join(', ')}` : ''].filter(Boolean).join(' ')
         : faltantes.length ? `Revisar codigos sin coincidencia: ${faltantes.join(', ')}` : 'Pedido recibido desde el carro de WhatsApp. Confirmar fecha y hora de retiro con el cliente.';
@@ -1154,6 +1155,10 @@ export async function POST(request: Request) {
         .select('id')
         .single();
 
+      const capturarErrorAviso = (error: unknown) => {
+        if (!es2447) throw error;
+        return error instanceof Error ? error.message : 'No fue posible completar el envío.';
+      };
       const errorCorreo =
         pedido && !errorPedido
           ? await enviarCorreoPedidoWhatsApp({
@@ -1167,8 +1172,9 @@ export async function POST(request: Request) {
               fecha_recepcion: fechaHoraRecepcion.fecha,
               hora_recepcion: fechaHoraRecepcion.hora,
               datos_retiro_pendientes: es2447,
+              es2447,
               observaciones: observacionesPedido,
-            })
+            }).catch(capturarErrorAviso)
           : null;
       const errorRespuesta =
         pedido && !errorPedido
@@ -1177,7 +1183,7 @@ export async function POST(request: Request) {
               pedido.id,
               enlaceRetiro ? urlEnlaceRetiro(enlaceRetiro.token) : null,
               valor.metadata?.phone_number_id
-            )
+            ).catch(capturarErrorAviso)
           : null;
       const erroresPasteleros =
         pedido && !errorPedido
@@ -1190,11 +1196,12 @@ export async function POST(request: Request) {
                 telefono: telefonoCliente,
                 productos: productosPedido,
                 total,
+                es2447,
                 observaciones: es2447 ? `${observacionesPedido} Nombre y retiro pendientes de completar por el cliente.` : observacionesPedido,
                 direccion: direccionCliente,
                 repartidor: repartidorCliente,
               }
-            )
+            ).catch((error) => [capturarErrorAviso(error)])
           : [];
 
       const { data: eventoPedido } = await admin.from('whatsapp_eventos').insert({
@@ -1205,7 +1212,13 @@ export async function POST(request: Request) {
           : faltantes.length
             ? 'requiere_revision'
             : 'procesado',
-        observacion:
+        observacion: es2447 ? [
+          errorPedido?.message,
+          errorCorreo ? `Pedido guardado, pero no se pudo enviar correo: ${errorCorreo}` : null,
+          errorRespuesta ? `Pedido guardado, pero no se pudo responder por WhatsApp: ${errorRespuesta}` : null,
+          erroresPasteleros.length ? `Aviso a pastelería pendiente: ${erroresPasteleros.join(' | ')}` : null,
+          faltantes.length ? `Códigos no encontrados: ${faltantes.join(', ')}` : null,
+        ].filter(Boolean).join('\n') || null :
           errorPedido?.message ||
           (errorCorreo
             ? `Pedido guardado, pero no se pudo enviar correo: ${errorCorreo}`
