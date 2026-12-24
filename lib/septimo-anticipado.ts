@@ -44,6 +44,20 @@ export function asignarSeptimo(id: string | undefined, monto: number, anticipos:
   return { septimo: monto, anticipadoPara: anticipos[id] || null, primeraLinea: true };
 }
 
+/** Montos por fila, compartidos por la pantalla y las hojas impresas. */
+export function septimosPorLinea(
+  lineas: Array<{ funcionario_id?: string | null; nombre?: string | null }>,
+  septimos: ReadonlyMap<string, { monto: number }>,
+  previos: ReadonlySet<string> = new Set()
+) {
+  const asignados = new Set(previos);
+  const montos = lineas.map((linea) => {
+    if (!linea.nombre?.trim() || !linea.funcionario_id) return 0;
+    return asignarSeptimo(linea.funcionario_id, septimos.get(linea.funcionario_id)?.monto || 0, {}, asignados).septimo;
+  });
+  return { montos, asignados };
+}
+
 /** Fecha habitual futura, determinada por el día anterior al descanso. */
 export function proximoPagoSeptimo(fecha: string, descanso: string | null | undefined): string | null {
   const dia = String(descanso || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();

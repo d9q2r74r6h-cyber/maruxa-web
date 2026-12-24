@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { CheckCircle2, Loader2, Pencil, Plus, Printer, ReceiptText, RotateCcw, Save, Trash2, WalletCards } from 'lucide-react';
 import { useAdminSession } from '@/components/AdminSession';
 import { supabase } from '@/lib/supabase';
-import { anticipoRegistrado, anticiposDeLineas, asignarSeptimo, conflictoYaGuardado, correspondeSeptimo, fijarMontoSeptimo, proximoPagoSeptimo, resumirBaseSeptimo, ultimoSeptimoRegistrado } from '@/lib/septimo-anticipado';
+import { anticipoRegistrado, anticiposDeLineas, asignarSeptimo, conflictoYaGuardado, correspondeSeptimo, fijarMontoSeptimo, proximoPagoSeptimo, resumirBaseSeptimo, septimosPorLinea, ultimoSeptimoRegistrado } from '@/lib/septimo-anticipado';
 import { paginasTurnosCaja } from '@/lib/impresion-turnos-caja';
 import { aplicarDescuentosEnTurnos, calcularPagoConDescuento, repartirDescuentoDemasia } from '@/lib/descuento-demasia';
 
@@ -307,26 +307,17 @@ function imprimirHojaTurno(titulo: string, fecha: string, qq: number, lineas: Li
   const participantes = calculadas.filter(recibeDemasia).length;
   const demasiaTotal = numeroDecimal(qq) * (esFestivo ? configPago.demasia_festivo_qq : configPago.demasia_normal_qq);
   const demasiaIndividual = participantes ? demasiaTotal / participantes : 0;
-  const septimosImpresos = new Set(septimosPrevios);
-  const filas = calculadas.map((linea) => {
+  const septimosLinea = septimosPorLinea(calculadas, septimos, septimosPrevios).montos;
+  const filas = calculadas.map((linea, indice) => {
     const demasia = recibeDemasia(linea) ? demasiaIndividual : 0;
     const base = numero(linea.monto);
     const bonos = totalBonos(linea);
-    const septimo = linea.funcionario_id && !septimosImpresos.has(linea.funcionario_id)
-      ? numero(septimos.get(linea.funcionario_id)?.monto)
-      : 0;
-    if (linea.funcionario_id) septimosImpresos.add(linea.funcionario_id);
+    const septimo = septimosLinea[indice];
     const total = numero(linea.total_pago ?? linea.monto) + septimo;
     const detalleBonos = (linea.bonos || []).map((bono) => escaparHtml(`${bono.nombre} ${dinero(bono.monto)}`)).join('<br>');
     return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion || '').toUpperCase())}</td><td class="monto">${dinero(base)}</td><td class="signo">+</td><td class="monto">${dinero(demasia)}${numero(linea.descuento_demasia_monto) > 0 ? `<small style="display:block;font-size:8px;color:#a51f2b">Descuento −${dinero(numero(linea.descuento_demasia_monto))}</small>` : ""}</td><td class="signo">+</td><td class="monto bonos">${dinero(bonos)}${detalleBonos ? `<small>${detalleBonos}</small>` : ''}</td><td class="signo">+</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="signo">+</td><td class="monto">${importeSeptimoImpreso(septimo, linea.funcionario_id, septimos)}</td><td class="signo">=</td><td class="monto total-fila">${dinero(total)}</td><td class="firma"></td></tr>`;
   }).join('');
-  const total = calculadas.reduce((suma, linea) => {
-    const septimo = linea.funcionario_id && !septimosPrevios.has(linea.funcionario_id)
-      ? numero(septimos.get(linea.funcionario_id)?.monto)
-      : 0;
-    if (linea.funcionario_id) septimosPrevios.add(linea.funcionario_id);
-    return suma + numero(linea.total_pago ?? linea.monto) + septimo;
-  }, 0);
+  const total = calculadas.reduce((suma, linea, indice) => suma + numero(linea.total_pago ?? linea.monto) + septimosLinea[indice], 0);
   ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Hoja de pago ${escaparHtml(titulo)}</title><style>@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#24150f;margin:0}header{border-bottom:3px solid #9f1d2b;padding-bottom:10px;margin-bottom:14px}h1{font-family:Georgia,serif;margin:0 0 8px;font-size:23px}.datos{display:flex;gap:24px;font-weight:700;font-size:12px}table{width:100%;border-collapse:collapse;font-size:11px}th{background:#2a1710;color:#fff;text-align:left;padding:8px 5px}td{border:1px solid #bcae9e;padding:9px 5px;height:58px}.monto{text-align:right;font-size:13px;font-weight:700}.bonos small{display:block;margin-top:4px;font-size:8px;font-weight:400;line-height:1.3}.total-fila{color:#9f1d2b;font-size:15px}.signo{text-align:center;border-left:0;border-right:0;font-size:16px;font-weight:700}.firma{min-width:140px}tfoot td{height:auto;background:#fff4df;font-weight:700}.declaracion{margin-top:16px;font-size:11px;line-height:1.5}.pie{display:flex;justify-content:space-between;margin-top:36px}.linea{width:250px;border-top:1px solid #222;padding-top:6px;text-align:center;font-size:10px}</style></head><body><header><h1>Panadería Maruxa · Hoja de pago y recepción</h1><div class="datos"><span>Fecha: ${new Date(`${fecha}T12:00:00`).toLocaleDateString('es-CL')}</span><span>${escaparHtml(titulo)}</span><span>QQ: ${String(qq).replace('.', ',')}</span><span>${esFestivo ? 'Día festivo' : 'Día normal'}</span></div></header><table><thead><tr><th>Panadero</th><th>Función</th><th>Base</th><th></th><th>Demasía</th><th></th><th>Bonos</th><th></th><th>Dominical</th><th></th><th>7mo</th><th></th><th>Total</th><th>Firma</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td colspan="12">TOTAL PAGADO DEL TURNO</td><td class="monto">${dinero(total)}</td><td></td></tr></tfoot></table><p class="declaracion">Cada trabajador declara haber recibido conforme el monto indicado en esta hoja por el turno señalado.</p><div class="pie"><div class="linea">Nombre y firma de la cajera responsable</div><div class="linea">Fecha y hora de entrega</div></div><script>window.onload=()=>{window.print()}<\/script></body></html>`);
   ventana.document.head.insertAdjacentHTML('beforeend','<style>h1,.declaracion,.pie{display:none!important}header{padding-bottom:5px!important;margin-bottom:6px!important}.datos{font-size:10px!important}table{font-size:9px!important}th{padding:4px 3px!important}td{height:34px!important;padding:4px 3px!important}.monto{font-size:11px!important}</style>');
   if(posicionTurno%2===1){
@@ -341,15 +332,16 @@ function imprimirHojaDiaria(fecha: string, turnos: Turno[], esFestivo: boolean, 
   if(!conPanaderos.length)return alert('Agrega al menos un panadero antes de imprimir la hoja.');
   const ventana=window.open('','_blank','width=1000,height=750');
   if(!ventana)return alert('El navegador bloqueo la ventana de impresion. Permite las ventanas emergentes para este sitio.');
-  const septimosUsados=new Set<string>();
+  let septimosUsados=new Set<string>();
   const secciones=conPanaderos.map((turno)=>{
+    const asignacion = septimosPorLinea(turno.lineas, septimos, septimosUsados);
+    septimosUsados = asignacion.asignados;
     const participantes=turno.lineas.filter(recibeDemasia).length;
     const demasiaTotal=numeroDecimal(turno.qq)*(esFestivo?configPago.demasia_festivo_qq:configPago.demasia_normal_qq);
     const demasiaIndividual=participantes?demasiaTotal/participantes:0;
-    const filas=turno.lineas.map((linea)=>{
+    const filas=turno.lineas.map((linea, indice)=>{
       const demasia=recibeDemasia(linea)?demasiaIndividual:0;
-      const septimo=linea.funcionario_id&&!septimosUsados.has(linea.funcionario_id)?numero(septimos.get(linea.funcionario_id)?.monto):0;
-      if(septimo&&linea.funcionario_id)septimosUsados.add(linea.funcionario_id);
+      const septimo=asignacion.montos[indice];
       const total=numero(linea.total_pago)+septimo;
       return `<tr><td>${escaparHtml(nombreParaImprimir(linea))}</td><td>${escaparHtml((linea.funcion||'').toUpperCase())}</td><td class="monto">${dinero(linea.monto)}</td><td class="monto">${dinero(demasia)}${numero(linea.descuento_demasia_monto) > 0 ? `<small style="display:block;font-size:8px;color:#a51f2b">Descuento −${dinero(numero(linea.descuento_demasia_monto))}</small>` : ""}</td><td class="monto">${dinero(totalBonos(linea))}</td><td class="monto">${dinero(linea.dominical||0)}</td><td class="monto">${importeSeptimoImpreso(septimo, linea.funcionario_id, septimos)}</td><td class="monto total">${dinero(total)}</td><td class="firma"></td></tr>`;
     }).join('');
@@ -365,21 +357,20 @@ function imprimirGastoDeCaja(fecha: string, turnos: Turno[], gastos: Linea[], bo
   const ventana = window.open('', '_blank', 'width=1200,height=800');
   if (!ventana) return alert('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio.');
 
-  const septimosUsados = new Set<string>();
+  let septimosUsados = new Set<string>();
   let totalPanaderos = 0;
   const seccionesTurnos = turnos.map((turno, indice) => {
     const lineas = lineasCalculadas(turno, esFestivo, configPago, fecha, funcionarios)
       .filter(nombreParaImprimir);
     if (!lineas.length) return '';
+    const asignacion = septimosPorLinea(lineas, septimos, septimosUsados);
+    septimosUsados = asignacion.asignados;
     const participantes = lineas.filter(recibeDemasia).length;
     const demasiaTotal = numeroDecimal(turno.qq) * (esFestivo ? configPago.demasia_festivo_qq : configPago.demasia_normal_qq);
     const demasiaIndividual = participantes ? demasiaTotal / participantes : 0;
 
-    const filas = lineas.map((linea) => {
-      const septimo = linea.funcionario_id && !septimosUsados.has(linea.funcionario_id)
-        ? numero(septimos.get(linea.funcionario_id)?.monto)
-        : 0;
-      if (septimo && linea.funcionario_id) septimosUsados.add(linea.funcionario_id);
+    const filas = lineas.map((linea, indice) => {
+      const septimo = asignacion.montos[indice];
       const total = numero(linea.total_pago) + septimo;
       totalPanaderos += total;
       const demasia = recibeDemasia(linea) ? demasiaIndividual : 0;
@@ -419,12 +410,14 @@ type OpcionAnticipo = { seleccionado: boolean; bloqueado: boolean; detalle: stri
 function EditorLineas({ titulo, fecha, lineas, onChange, onRemove, panaderos, posicionTurno = 0, qq = 0, esFestivo = false, onQq, configPago = CONFIG_PAGO_BASE, funcionariosPanaderos = [], conceptosBono = [], septimos = new Map<string, { monto: number }>(), septimosPrevios = new Set<string>(), onImprimirTurno, opcionesAnticipo, onAnticipo, ajusteDemasia, montosDescuento, onDescuento }: { titulo: string; fecha?: string; lineas: Linea[]; onChange: (lineas: Linea[]) => void; onRemove?: () => void; panaderos?: boolean; posicionTurno?: number; qq?: number; esFestivo?: boolean; onQq?: (valor: number) => void; configPago?: ConfigPago; funcionariosPanaderos?: Funcionario[]; conceptosBono?: ConceptoBono[]; septimos?: Map<string, { monto: number }>; septimosPrevios?: Set<string>; onImprimirTurno?: () => void; opcionesAnticipo?: Map<string, OpcionAnticipo>; onAnticipo?: (id: string, seleccionado: boolean) => void; ajusteDemasia?: AjusteDemasia; montosDescuento?: Map<string, number>; onDescuento?: (id: string) => void }) {
   const [qqTexto, setQqTexto] = useState(qq ? String(qq).replace('.', ',') : '');
   useEffect(() => { setQqTexto(qq ? String(qq).replace('.', ',') : ''); }, [qq]);
-  const cantidad = lineas.filter((linea) => linea.nombre.trim() && recibeDemasia(linea)).length;
+  const cantidad = lineas.filter((linea) => Boolean(nombreParaImprimir(linea)) && recibeDemasia(linea)).length;
   const demasiaTotal = qq * (esFestivo ? configPago.demasia_festivo_qq : configPago.demasia_normal_qq);
   const demasia = cantidad ? demasiaTotal / cantidad : 0;
   const calculadas = panaderos ? lineasCalculadas({id:'',nombre:titulo,qq,lineas},esFestivo,configPago,fecha||hoy,funcionariosPanaderos) : lineas;
   const dominicalTotal = calculadas.reduce((suma,linea)=>suma+numero(linea.dominical),0);
-  const total = calculadas.reduce((suma,linea)=>suma+(panaderos&&!linea.nombre.trim()?0:panaderos?numero(linea.total_pago):numero(linea.monto)),0);
+  const septimosLinea = panaderos ? septimosPorLinea(calculadas, septimos, septimosPrevios).montos : [];
+  const totalSeptimosTurno = septimosLinea.reduce((suma, monto) => suma + monto, 0);
+  const total = calculadas.reduce((suma,linea,indice)=>suma+(panaderos&&!nombreParaImprimir(linea)?0:panaderos?numero(linea.total_pago)+(septimosLinea[indice] || 0):numero(linea.monto)),0);
   return (
     <section className="rounded-xl border border-[#4B2818]/15 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
@@ -438,7 +431,7 @@ function EditorLineas({ titulo, fecha, lineas, onChange, onRemove, panaderos, po
             {panaderos ? <div className="min-w-0 space-y-2"><select data-caja-columna="0" value={linea.tipo_eventual ? `__${linea.tipo_eventual}__` : linea.funcionario_id || ''} onChange={(event) => { const valor=event.target.value; const funcionario=funcionariosPanaderos.find((item)=>item.id===valor); const funcion=funcionPanadero(funcionario); const eventual=valor==='__externo__'?'externo':valor==='__aprendiz__'?'aprendiz':undefined; onChange(lineas.map((item,posicion)=>posicion===indice?{...item,funcionario_id:eventual?undefined:valor,nombre:funcionario?.nombre_completo||'',tipo_eventual:eventual,origen:eventual==='externo'?'externo':'casa',participa_demasia:eventual==='aprendiz'?false:true,monto:eventual?0:item.monto,monto_manual:Boolean(eventual),monto_es_base:Boolean(eventual),...(funcion ? { funcion } : {})}:item)); }} className="h-10 w-full min-w-0 rounded-md border border-[#4B2818]/20 bg-white px-2 text-xs font-bold"><option value="">Seleccionar</option>{funcionariosPanaderos.map((item)=><option key={item.id} value={item.id}>{nombreBreve(item)}</option>)}<option value="__externo__">+ Externo por el día</option><option value="__aprendiz__">+ En aprendizaje</option></select>{linea.tipo_eventual&&<input data-caja-columna="0" value={linea.nombre} onChange={(event)=>onChange(lineas.map((item,posicion)=>posicion===indice?{...item,nombre:event.target.value}:item))} placeholder={linea.tipo_eventual==='externo'?'Nombre del externo':'Nombre del aprendiz'} className="h-9 w-full min-w-0 rounded-md border border-[#4B2818]/20 px-2 text-xs font-bold"/>}</div> : <input value={linea.nombre} onChange={(event) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, nombre: event.target.value } : item))} placeholder="Detalle del gasto" className="h-10 min-w-0 rounded-md border border-[#4B2818]/20 px-3 text-sm font-bold" />}
             {panaderos && <><select data-caja-columna="1" value={trabajaEnSuDescanso(linea,fecha||hoy,funcionariosPanaderos)?'externo':linea.origen||'casa'} disabled={trabajaEnSuDescanso(linea,fecha||hoy,funcionariosPanaderos)} title={trabajaEnSuDescanso(linea,fecha||hoy,funcionariosPanaderos)?'Externo automatico: trabaja en su dia de descanso':'Origen del pago'} onChange={(event) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, origen: event.target.value as Origen, monto_manual: item.tipo_eventual === 'aprendiz' } : item))} className="h-10 rounded-md border bg-white px-2 text-xs font-black disabled:border-amber-400 disabled:bg-amber-50 disabled:text-amber-900"><option value="casa">Casa</option><option value="externo">Externo</option></select><select data-caja-columna="2" value={linea.funcion || 'oficial'} onChange={(event) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, funcion: event.target.value as Funcion, monto_manual: item.tipo_eventual === 'aprendiz' } : item))} className="h-10 rounded-md border bg-white px-2 text-xs font-black"><option value="batea">Batea</option><option value="cocedor">Cocedor</option><option value="oficial">Oficial</option></select></>}
             {panaderos&&<label className={`flex h-10 items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-black uppercase ${recibeDemasia(linea)?'border-emerald-300 bg-emerald-50 text-emerald-800':'border-stone-300 bg-stone-50 text-stone-500'}`} title="Define si participa en la división de la demasía"><input data-caja-columna="3" type="checkbox" checked={recibeDemasia(linea)} onChange={(event)=>onChange(lineas.map((item,posicion)=>posicion===indice?{...item,participa_demasia:event.target.checked}:item))} className="h-4 w-4 shrink-0 accent-emerald-700"/>Demasía</label>}
-            {panaderos ? <><SueldoInput columna={4} valor={linea.nombre.trim() || linea.tipo_eventual === 'externo' ? numero(calculadas[indice]?.monto) : 0} nombre={linea.nombre} manual={linea.monto_manual} permitirSinNombre={linea.tipo_eventual === 'externo'} onCommit={(monto) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, monto, monto_manual: true, monto_es_base: true } : item))} /><div title={`Total: base + demasía + bonos + dominical − descuento ${dinero(numero(calculadas[indice]?.descuento_demasia_monto))}`} className="flex h-10 flex-col items-center justify-center rounded-md bg-[#2A1710] px-1 text-right text-xs font-black text-white"><span>{linea.nombre.trim() || linea.tipo_eventual === 'externo' ? dinero(numero(calculadas[indice]?.total_pago)) : dinero(0)}</span>{numero(calculadas[indice]?.descuento_demasia_monto) > 0 && <span className="text-[9px] font-bold text-amber-200">−{dinero(numero(calculadas[indice]?.descuento_demasia_monto))}</span>}</div></> : <input type="text" inputMode="numeric" value={linea.monto || ''} onChange={(event) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, monto: Math.max(0, numero(event.target.value)) } : item))} placeholder="$0" className="h-10 rounded-md border border-[#4B2818]/20 px-3 text-right text-sm font-black" />}
+            {panaderos ? <><SueldoInput columna={4} valor={linea.nombre.trim() || linea.tipo_eventual === 'externo' ? numero(calculadas[indice]?.monto) : 0} nombre={linea.nombre} manual={linea.monto_manual} permitirSinNombre={linea.tipo_eventual === 'externo'} onCommit={(monto) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, monto, monto_manual: true, monto_es_base: true } : item))} /><div title={`Total: base + demasía + bonos + dominical + séptimo ${dinero(septimosLinea[indice] || 0)} − descuento ${dinero(numero(calculadas[indice]?.descuento_demasia_monto))}`} className="flex h-10 flex-col items-center justify-center rounded-md bg-[#2A1710] px-1 text-right text-xs font-black text-white"><span>{linea.nombre.trim() || linea.tipo_eventual === 'externo' ? dinero(numero(calculadas[indice]?.total_pago) + (septimosLinea[indice] || 0)) : dinero(0)}</span>{(septimosLinea[indice] || 0) > 0 ? <span className="text-[9px] font-bold text-amber-200">Incluye 7mo {dinero(septimosLinea[indice])}</span> : numero(calculadas[indice]?.descuento_demasia_monto) > 0 && <span className="text-[9px] font-bold text-amber-200">−{dinero(numero(calculadas[indice]?.descuento_demasia_monto))}</span>}</div></> : <input type="text" inputMode="numeric" value={linea.monto || ''} onChange={(event) => onChange(lineas.map((item, posicion) => posicion === indice ? { ...item, monto: Math.max(0, numero(event.target.value)) } : item))} placeholder="$0" className="h-10 rounded-md border border-[#4B2818]/20 px-3 text-right text-sm font-black" />}
             <div className="flex h-10 items-center justify-end gap-1">
               {panaderos && linea.funcionario_id && opcionesAnticipo?.has(linea.funcionario_id) && (() => {
                 const id = linea.funcionario_id;
@@ -452,7 +445,7 @@ function EditorLineas({ titulo, fecha, lineas, onChange, onRemove, panaderos, po
         ))}
       </div>
       {panaderos && lineas.some((linea) => linea.nombre.trim()) && <div className="mt-3 rounded-lg border border-[#E9D7BC] bg-[#FFF9EF] p-3"><p className="text-[10px] font-black uppercase tracking-wide text-[#4B2818]/60">Bonos pagados por Caja</p><div className="mt-2 space-y-2">{lineas.filter((linea) => linea.nombre.trim()).map((linea) => <div key={linea.id} className="grid items-center gap-2 sm:grid-cols-[120px_160px_1fr]"><span className="truncate text-xs font-black">{linea.nombre}</span><select value="" onChange={(event) => { const concepto=conceptosBono.find((item)=>item.id===event.target.value); if(!concepto || (linea.bonos||[]).some((bono)=>bono.concepto_id===concepto.id)) return; onChange(lineas.map((item)=>item.id===linea.id?{...item,bonos:[...(item.bonos||[]),{id:crypto.randomUUID(),concepto_id:concepto.id,nombre:concepto.nombre,monto:concepto.monto}]}:item)); }} className="h-8 rounded-md border bg-white px-2 text-xs font-bold"><option value="">+ Asignar bono</option>{conceptosBono.filter((concepto)=>concepto.activo).map((concepto)=><option key={concepto.id} value={concepto.id}>{concepto.nombre} · {dinero(concepto.monto)}</option>)}</select><div className="flex flex-wrap gap-1">{(linea.bonos||[]).map((bono)=><span key={bono.id} className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[10px] font-black text-[#A51F2B]">{bono.nombre} {dinero(bono.monto)}<button type="button" onClick={()=>onChange(lineas.map((item)=>item.id===linea.id?{...item,bonos:(item.bonos||[]).filter((actual)=>actual.id!==bono.id)}:item))} aria-label={`Quitar ${bono.nombre}`}>×</button></span>)}</div></div>)}</div></div>}
-      {panaderos && <div className="mt-3 ml-auto w-full max-w-xs overflow-hidden rounded-lg border border-[#E9D7BC]"><div className="flex items-center justify-between bg-[#FFF9EF] px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Demasía distribuida</span><span className="font-black text-[#A51F2B]">{dinero(cantidad ? demasiaTotal : 0)}</span></div>{calculadas.some((linea) => numero(linea.descuento_demasia_monto) > 0) && <div className="flex items-center justify-between border-t border-[#E9D7BC] bg-amber-50 px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Descuento demasía</span><span className="font-black text-[#A51F2B]">−{dinero(calculadas.reduce((suma, linea) => suma + numero(linea.descuento_demasia_monto), 0))}</span></div>}{dominicalTotal>0&&<div className="flex items-center justify-between border-t border-[#E9D7BC] bg-amber-50 px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Dominical</span><span className="font-black text-[#A51F2B]">{dinero(dominicalTotal)}</span></div>}<div className="flex items-center justify-between border-t border-[#E9D7BC] bg-[#2A1710] px-4 py-3 text-white"><span className="font-black">Total</span><span className="text-lg font-black">{dinero(total)}</span></div></div>}
+      {panaderos && <div className="mt-3 ml-auto w-full max-w-xs overflow-hidden rounded-lg border border-[#E9D7BC]"><div className="flex items-center justify-between bg-[#FFF9EF] px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Demasía distribuida</span><span className="font-black text-[#A51F2B]">{dinero(cantidad ? demasiaTotal : 0)}</span></div>{calculadas.some((linea) => numero(linea.descuento_demasia_monto) > 0) && <div className="flex items-center justify-between border-t border-[#E9D7BC] bg-amber-50 px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Descuento demasía</span><span className="font-black text-[#A51F2B]">−{dinero(calculadas.reduce((suma, linea) => suma + numero(linea.descuento_demasia_monto), 0))}</span></div>}{dominicalTotal>0&&<div className="flex items-center justify-between border-t border-[#E9D7BC] bg-amber-50 px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Dominical</span><span className="font-black text-[#A51F2B]">{dinero(dominicalTotal)}</span></div>}{totalSeptimosTurno > 0 && <div className="flex items-center justify-between border-t border-[#E9D7BC] bg-amber-50 px-4 py-2 text-sm"><span className="font-black text-[#4B2818]/70">Séptimos incluidos</span><span className="font-black text-[#A51F2B]">{dinero(totalSeptimosTurno)}</span></div>}<div className="flex items-center justify-between border-t border-[#E9D7BC] bg-[#2A1710] px-4 py-3 text-white"><span className="font-black">Total</span><span className="text-lg font-black">{dinero(total)}</span></div></div>}
       <button type="button" onClick={() => onChange([...lineas, nuevaLinea(Boolean(panaderos))])} className="mt-3 inline-flex items-center gap-2 rounded-md border border-[#A51F2B]/30 px-3 py-2 text-xs font-black text-[#A51F2B]"><Plus className="h-4 w-4" />Agregar fila</button>
     </section>
   );
@@ -993,7 +986,7 @@ export default function CajaDiariaPage() {
               const septimosPrevios = new Set(
                 turnos
                   .slice(0, indiceTurno)
-                  .flatMap((anterior) => anterior.lineas.map((linea) => linea.funcionario_id))
+                  .flatMap((anterior) => anterior.lineas.filter((linea) => linea.nombre.trim()).map((linea) => linea.funcionario_id))
                   .filter((id): id is string => Boolean(id))
               );
               return <EditorLineas key={turno.id} titulo={`Panaderos · ${turno.nombre}`} fecha={fecha} lineas={turno.lineas} panaderos posicionTurno={indiceTurno} qq={turno.qq || 0} esFestivo={esFestivo} configPago={configPago} funcionariosPanaderos={funcionariosPanaderos} conceptosBono={conceptosBono} septimos={septimos} septimosPrevios={septimosPrevios} ajusteDemasia={ajusteDemasia} montosDescuento={repartoDescuento.montos} onDescuento={(id) => setAjusteDemasia((actual) => ({ ...actual, seleccionados: actual.seleccionados.includes(id) ? actual.seleccionados.filter((item) => item !== id) : [...actual.seleccionados, id] }))} opcionesAnticipo={opcionesAnticipo} onAnticipo={cambiarAnticipo} onImprimirTurno={() => intentarImprimir(() => imprimirHojaTurno(`Panaderos · ${turno.nombre}`, fecha, turno.qq || 0, turno.lineas, esFestivo, configPago, funcionariosPanaderos, septimos, septimosPrevios, indiceTurno))} onQq={(qq) => setTurnos((actuales) => actuales.map((item) => item.id === turno.id ? { ...item, qq } : item))} onChange={(lineas) => setTurnos((actuales) => actuales.map((item) => item.id === turno.id ? { ...item, lineas } : item))} onRemove={turnos.length > 1 ? () => setTurnos((actuales) => actuales.filter((item) => item.id !== turno.id)) : undefined} />;
@@ -1034,7 +1027,7 @@ export default function CajaDiariaPage() {
           const septimosPrevios = new Set(
             turnos
               .slice(0, indiceTurno)
-              .flatMap((anterior) => anterior.lineas.map((linea) => linea.funcionario_id))
+              .flatMap((anterior) => anterior.lineas.filter((linea) => linea.nombre.trim()).map((linea) => linea.funcionario_id))
               .filter((id): id is string => Boolean(id))
           );
           return (

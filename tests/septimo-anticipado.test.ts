@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { anticipoRegistrado, anticiposDeLineas, asignarSeptimo, conflictoYaGuardado, correspondeSeptimo, fijarMontoSeptimo, proximoPagoSeptimo, resumirBaseSeptimo, ultimoSeptimoRegistrado } from '../lib/septimo-anticipado.ts';
+import { anticipoRegistrado, anticiposDeLineas, asignarSeptimo, conflictoYaGuardado, correspondeSeptimo, fijarMontoSeptimo, proximoPagoSeptimo, resumirBaseSeptimo, septimosPorLinea, ultimoSeptimoRegistrado } from '../lib/septimo-anticipado.ts';
 
 test('determina el próximo pago a partir del día anterior al descanso', () => {
   assert.equal(proximoPagoSeptimo('2026-12-24', 'MARTES'), '2026-12-28');
@@ -74,4 +74,26 @@ test('asigna el anticipo una sola vez cuando la persona está en dos turnos', ()
   assert.deepEqual(asignarSeptimo('B', 20000, seleccion, asignados), { septimo: 20000, anticipadoPara: null, primeraLinea: true });
   assert.equal(asignarSeptimo('C', 0, seleccion, asignados).primeraLinea, true);
   assert.equal(asignarSeptimo('C', 0, seleccion, asignados).primeraLinea, false);
+});
+
+test('el total del turno incluye los séptimos que aparecen en la hoja de firmas', () => {
+  const lineas = [
+    { nombre: 'JUAN', funcionario_id: 'juan', total: 36500 },
+    { nombre: 'NELSON', funcionario_id: 'nelson', total: 35400 },
+    { nombre: 'HUMBERTO', funcionario_id: 'humberto', total: 32000 },
+    { nombre: 'JOSE', funcionario_id: 'jose', total: 32000 },
+  ];
+  const septimos = new Map([['juan', { monto: 24504 }], ['humberto', { monto: 36189 }], ['jose', { monto: 21688 }]]);
+  const { montos } = septimosPorLinea(lineas, septimos);
+  assert.deepEqual(montos, [24504, 0, 36189, 21688]);
+  assert.equal(lineas[0].total + montos[0], 61004);
+  assert.equal(lineas.reduce((suma, linea, indice) => suma + linea.total + montos[indice], 0), 218281);
+});
+
+test('no duplica el séptimo si el panadero aparece en más de un turno o en filas vacías', () => {
+  const septimos = new Map([['a', { monto: 30000 }], ['b', { monto: 20000 }]]);
+  const primero = septimosPorLinea([{ nombre: '', funcionario_id: 'b' }, { nombre: 'Ana', funcionario_id: 'a' }], septimos);
+  const segundo = septimosPorLinea([{ nombre: 'Ana', funcionario_id: 'a' }, { nombre: 'Beto', funcionario_id: 'b' }], septimos, primero.asignados);
+  assert.deepEqual(primero.montos, [0, 30000]);
+  assert.deepEqual(segundo.montos, [0, 20000]);
 });
