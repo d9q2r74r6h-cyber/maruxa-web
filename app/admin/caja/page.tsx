@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Loader2, Pencil, Plus, Printer, ReceiptText, Save, Trash2, WalletCards } from 'lucide-react';
+import { CheckCircle2, Loader2, Pencil, Plus, Printer, ReceiptText, RotateCcw, Save, Trash2, WalletCards } from 'lucide-react';
 import { useAdminSession } from '@/components/AdminSession';
 import { supabase } from '@/lib/supabase';
 
@@ -544,6 +544,7 @@ export default function CajaDiariaPage() {
   const [cargandoFecha, setCargandoFecha] = useState(false);
   const [errorCargaFecha, setErrorCargaFecha] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const [reabriendo, setReabriendo] = useState(false);
   const [editandoCierre, setEditandoCierre] = useState(false);
   const [firmaGuardada, setFirmaGuardada] = useState<string | null>(null);
 
@@ -710,6 +711,32 @@ export default function CajaDiariaPage() {
     })();
     return () => { vigente = false; };
   }, [fecha, cargando, perfil, plantillas]);
+
+  async function reabrirCaja() {
+    if (!esAdmin || !cierre || cierre.estado !== 'cerrada' || cierre.fecha !== fecha || cargandoFecha || reabriendo) return;
+    const fechaCaja = cierre.fecha;
+    if (!confirm(`¿Reabrir la caja del ${new Date(`${fechaCaja}T12:00:00`).toLocaleDateString('es-CL')}? Volverá a borrador para que se pueda seguir trabajando en ella.`)) return;
+    setReabriendo(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Tu sesión ha expirado. Vuelve a ingresar.');
+      const respuesta = await fetch('/api/admin/caja/reabrir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ fecha: fechaCaja }),
+      });
+      const resultado = await respuesta.json();
+      if (!respuesta.ok) throw new Error(resultado.error || 'No se pudo reabrir la caja.');
+      const actualizar = (item: Cierre) => item.fecha === fechaCaja ? { ...item, id: resultado.caja.id, estado: 'borrador' as const } : item;
+      setCierre((actual) => actual ? actualizar(actual) : actual);
+      setHistorial((actual) => actual.map(actualizar));
+      alert(resultado.auditoriaGuardada ? 'Caja reabierta. Ya se puede continuar trabajando y guardar los cambios.' : 'Caja reabierta. No se pudo registrar la reapertura en auditoría.');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo reabrir la caja.');
+    } finally {
+      setReabriendo(false);
+    }
+  }
 
   async function guardar(estado: 'borrador' | 'cerrada') {
     if (!perfil || !cajeraId) return alert('Selecciona la cajera responsable.');
@@ -880,7 +907,8 @@ export default function CajaDiariaPage() {
 
       <div className="flex flex-wrap justify-end gap-3">
         <button type="button" onClick={() => intentarImprimir(() => imprimirGastoDeCaja(fecha, turnos, gastos, boletasNulas, totalVentas, tarjetas, efectivo, esFestivo, configPago, funcionariosPanaderos, septimos))} className="inline-flex h-11 items-center gap-2 rounded-md border border-[#2A1710] bg-white px-5 text-sm font-black text-[#2A1710] hover:bg-[#FFF3DF]"><Printer className="h-4 w-4" />Imprimir gasto de caja</button>
-        {bloqueada && esAdmin && <button type="button" onClick={() => { setEditandoCierre(true); setFirmaGuardada(null); }} className="inline-flex h-11 items-center gap-2 rounded-md border border-[#A51F2B] bg-white px-5 text-sm font-black text-[#A51F2B]"><Pencil className="h-4 w-4" />Editar caja</button>}
+        {bloqueada && esAdmin && <button type="button" disabled={reabriendo || cargandoFecha || cierre?.fecha !== fecha} onClick={() => void reabrirCaja()} className="inline-flex h-11 items-center gap-2 rounded-md bg-[#A51F2B] px-5 text-sm font-black text-white disabled:opacity-50"><RotateCcw className="h-4 w-4" />{reabriendo ? 'Reabriendo...' : 'Reabrir caja'}</button>}
+        {bloqueada && esAdmin && <button type="button" disabled={reabriendo || cargandoFecha} onClick={() => { setEditandoCierre(true); setFirmaGuardada(null); }} className="inline-flex h-11 items-center gap-2 rounded-md border border-[#A51F2B] bg-white px-5 text-sm font-black text-[#A51F2B] disabled:opacity-50"><Pencil className="h-4 w-4" />Editar caja</button>}
         {!bloqueada && <>{!editandoCierre && <button type="button" disabled={guardando || cargandoFecha} onClick={() => void guardar('borrador')} className="inline-flex h-11 items-center gap-2 rounded-md border border-[#A51F2B] bg-white px-5 text-sm font-black text-[#A51F2B]"><Save className="h-4 w-4" />Guardar caja</button>}<button type="button" disabled={guardando || cargandoFecha} onClick={() => void guardar('cerrada')} className="inline-flex h-11 items-center gap-2 rounded-md bg-[#A51F2B] px-6 text-sm font-black text-white"><CheckCircle2 className="h-4 w-4" />{editandoCierre ? 'Guardar cambios y cerrar caja' : 'Guardar y cerrar caja'}</button></>}
         {bloqueada && <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-black text-emerald-800">Cierre bloqueado</span>}
       </div>
